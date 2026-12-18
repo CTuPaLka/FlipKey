@@ -16,8 +16,8 @@ cat > "$a/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>${bundle_id}</string>
 <key>CFBundleExecutable</key><string>FlipKey</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>7</string>
-<key>CFBundleShortVersionString</key><string>0.7</string>
+<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>0.8</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST

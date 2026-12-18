@@ -6,18 +6,26 @@ let en = Array("`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVB
 let ru = Array("ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,")
 let forward=Dictionary(uniqueKeysWithValues:zip(en,ru))
 let backward=Dictionary(uniqueKeysWithValues:zip(ru,en))
+let smartKeys:[Character:Character]=["’":"'","‘":"'","“":"\"","”":"\""]
+func letterKey(_ c:Character)->Bool {
+ !c.isLetter && forward[smartKeys[c] ?? c]?.isLetter==true
+}
+func wordKey(_ c:Character)->Bool {
+ c.isLetter || c.isNumber || c=="_" || letterKey(c)
+}
 func englishTarget(_ s:String)->Bool? {
  for c in s.reversed() where c.isLetter {
  if backward[c] != nil {return true}
  if forward[c] != nil {return false}
  }
- if let c=s.last(where:{!$0.isWhitespace}),c=="," || c=="<" {return false}
+ if let c=s.last(where:{!$0.isWhitespace}),letterKey(c) {return false}
  return nil
 }
 func flip(_ s:String)->String {
  var english=false
  if let first=s.first(where:{$0.isLetter}) {english=backward[first] != nil}
- return String(s.map{ c in
+ return String(s.map{ raw in
+ let c=smartKeys[raw] ?? raw
  if c.isLetter {
  if backward[c] != nil {english=true}
  else if forward[c] != nil {english=false}
@@ -32,8 +40,10 @@ func change(_ s:String,_ mode:Int)->String {
  return s.map{$0.isUppercase ? $0.lowercased():$0.uppercased()}.joined()
 }
 func last(_ s:String)->NSRange? {
- guard let m = try? NSRegularExpression(pattern:"[\\p{L}\\p{M}\\d_\\[\\];',.<>`]+\\z").firstMatch(in:s,range:NSRange(location:0,length:s.utf16.count)) else{return nil}
- return m.range
+ let tail=s.reversed().prefix(while:wordKey)
+ guard !tail.isEmpty else{return nil}
+ let length=tail.reduce(0){$0+$1.utf16.count}
+ return NSRange(location:s.utf16.count-length,length:length)
 }
 struct Boundary {
  let end:Int
@@ -71,16 +81,16 @@ func correctionRange(_ s:String,_ cursor:Int,_ prior:Boundary?)->NSRange? {
  guard let r=suffixRange(core,cursor-spaces,prior) else{return nil}
  return NSRange(location:r.location,length:r.length+spaces)
 }
-// Option-Shift-Left can stop at a comma inside a mistyped Russian word.
+// Option-Shift-Left can stop at a punctuation key inside a mistyped Russian word.
 // Extend only when the editor value agrees with the actual selection.
-func commaPrefix(_ value:String?,_ cursor:Int,_ selected:String)->String? {
+func keyPrefix(_ value:String?,_ cursor:Int,_ selected:String)->String? {
  guard let value,cursor>=selected.utf16.count,cursor<=value.utf16.count else{return nil}
  let start=cursor-selected.utf16.count
  let field=value as NSString
  guard field.substring(with:NSRange(location:start,length:selected.utf16.count))==selected else{return nil}
  let left=field.substring(to:start)
- guard left.last=="," || left.last=="<" || selected.first=="," || selected.first=="<" else{return nil}
- let extra=left.reversed().prefix(257).prefix { $0.isLetter || $0=="," || $0=="<" || $0=="'" || $0==";" || $0=="[" || $0=="]" || $0=="." }
+ guard left.last.map(letterKey)==true || selected.first.map(letterKey)==true else{return nil}
+ let extra=left.reversed().prefix(257).prefix(while:wordKey)
  guard !extra.isEmpty,extra.count<=256 else{return nil}
  return String(extra.reversed())
 }
@@ -119,11 +129,23 @@ if CommandLine.arguments.contains("--test"){
  precondition(flip(input)==output && flip(output)==input)
  }
  precondition(englishTarget(", ")==false && englishTarget("б")==true)
- precondition(commaPrefix("hf,jnf",6,"jnf")=="hf,")
- precondition(commaPrefix("🙂 hf,jnf ",10,"jnf ")=="hf,")
- precondition(commaPrefix("rhf,",4,",")=="rhf")
- precondition(commaPrefix("a, test",7,"test")==nil)
- precondition(commaPrefix("hf,jnf",6,"abc")==nil)
+ precondition(keyPrefix("hf,jnf",6,"jnf")=="hf,")
+ precondition(keyPrefix("🙂 hf,jnf ",10,"jnf ")=="hf,")
+ precondition(keyPrefix("rhf,",4,",")=="rhf")
+ precondition(keyPrefix("a, test",7,"test")==nil)
+ precondition(keyPrefix("hf,jnf",6,"abc")==nil)
+ for (key,letter) in zip(en,ru) where !key.isLetter && letter.isLetter {
+ let a=String(key),b=String(letter)
+ precondition(flip(a)==b && flip(b)==a && englishTarget(a)==false)
+ for input in [a+"nj","rh"+a+"v","nf"+a] {
+ precondition(last(input)==NSRange(location:0,length:input.utf16.count))
+ precondition(flip(flip(input))==input)
+ }
+ precondition(keyPrefix("rh"+a+"v",4,"v")=="rh"+a)
+ precondition(keyPrefix("rh"+a,3,a)=="rh")
+ }
+ precondition(flip("'nj")=="это" && flip("’nj")=="это" && flip("“nj")=="Это")
+ precondition(flip("gj'v")=="поэм" && flip("эЭ")=="'\"")
  print("OK");exit(0)
 }
 let prefs = UserDefaults.standard
@@ -330,7 +352,7 @@ class Controller:NSObject,NSApplicationDelegate {
  if k=="layout",!retry,r.location>0,withoutSpaces(selected).isEmpty {
  return self.expand(k,e,old,value,true)
  }
- if k=="layout",let extra=commaPrefix(value,old.location,selected) {
+ if k=="layout",let extra=keyPrefix(value,old.location,selected) {
  let full=extra+selected
  if let match=correctionRange(full,old.location,prior), match.length>r.length {
  let wanted=(full as NSString).substring(with:match)
