@@ -61,7 +61,12 @@ for file in ./*.swift; do
   case "$file" in ./Package.swift|./main.swift) continue ;; esac
   sources+=("$file")
 done
-swiftc -O -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -module-cache-path .build/cache "${sources[@]}" -o "$a/MacOS/FlipKey"
+compiler=(swiftc -O -swift-version 6 -target "$(uname -m)-apple-macosx13.0" -module-cache-path .build/cache)
+# Keep fixtures and simulated keystrokes out of the shipped executable.
+"${compiler[@]}" -D SELF_CHECKS "${sources[@]}" tests/Checks/*.swift -o "$stage/checks"
+"$stage/checks" --test
+"$stage/checks" --keys
+"${compiler[@]}" "${sources[@]}" -o "$a/MacOS/FlipKey"
 cat > "$a/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>${bundle_id}</string>
@@ -82,8 +87,7 @@ else
   codesign -v -R="$rule" "$app"
 fi
 codesign --verify --strict "$app"
-"$a/MacOS/FlipKey" --test
-"$a/MacOS/FlipKey" --keys
+"$a/MacOS/FlipKey" --diagnose >/dev/null
 if [[ "$mode" == --check ]]; then
   echo "Verified FlipKey $version ($build) in temporary staging."
   exit 0
