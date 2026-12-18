@@ -45,6 +45,24 @@ test("🙂 Ghbdtn!", "Ghbdtn", "Привет", "🙂 Привет!")
 test("a Ghbdtn\nvbh b", "Ghbdtn\nvbh", "Привет\nмир", "a Привет\nмир b")
 test("abc ghbdtn  ", "ghbdtn  ", "привет  ", "abc привет  ")
 test("aßb", "ß", "SS", "aSSb")
+// Exercise word selection at nonzero offsets and continue typing in the same editor.
+for separator in [" ", "  ", "\u{00a0}"] {
+    let input = Editor(frame: NSRect(x: 0, y: 0, width: 500, height: 150))
+    var expected = ""
+    for (word, replacement) in [("qwewqe","йцуцйу"), ("ewr","уцк"), ("qwewq","йцуцй")] {
+        let gap = expected.isEmpty ? "" : separator
+        input.insertText(gap + word, replacementRange: input.selectedRange())
+        expected += gap
+        input.moveWordLeftAndModifySelection(nil)
+        let target = NSRange(location:expected.utf16.count,length:word.utf16.count)
+        precondition(input.selectedRange() == target)
+        precondition(input.accessibilityAttributeValue(.selectedText) as? String == word)
+        input.insertText(replacement,replacementRange:target)
+        expected += replacement
+        precondition(input.string == expected)
+        precondition(input.selectedRange() == NSRange(location:expected.utf16.count,length:0))
+    }
+}
 let entire = NSTextView(frame: NSRect(x:0,y:0,width:320,height:100))
 entire.string = "Ghbdtn"
 precondition(entire.accessibilityIsAttributeSettable(.value))

@@ -33,6 +33,30 @@ enum WordInput {
           || $0 == "_"
       }
   }
+  // For a whole word after whitespace, let the editor resolve its own offset.
+  // The expected AX range and original text still have to match before writing.
+  static func followsSpace(_ value: String, target: NSRange) -> Bool {
+    guard let span = Range(target, in: value), span.lowerBound > value.startIndex,
+      !span.isEmpty, value[span].allSatisfy({ $0.isLetter || $0.isNumber })
+    else { return false }
+    let separator = value[value.index(before: span.lowerBound)]
+    return separator == " " || separator == "\u{00a0}"
+  }
+  static func selectWordEvents() -> (CGEvent, CGEvent)? {
+    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 123, keyDown: true),
+      let up = CGEvent(keyboardEventSource: nil, virtualKey: 123, keyDown: false)
+    else { return nil }
+    for event in [down, up] {
+      event.flags = [.maskShift, .maskAlternate]
+      event.setIntegerValueField(.eventSourceUserData, value: marker)
+    }
+    return (down, up)
+  }
+  static func send(_ pair: (CGEvent, CGEvent), to pid: pid_t) {
+    let (down, up) = pair
+    down.postToPid(pid)
+    up.postToPid(pid)
+  }
   static func events(_ text: String) -> (CGEvent, CGEvent)? {
     guard accepts(text),
       let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
@@ -218,8 +242,7 @@ actor Editor {
         CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty,
         !Task.isCancelled
       else { return false }
-      down.postToPid(pid)
-      up.postToPid(pid)
+      WordInput.send((down, up), to: pid)
       return true
     }
     return AXUIElementSetAttributeValue(
@@ -316,18 +339,34 @@ actor Editor {
     guard !Task.isCancelled, same(old, value), !Task.isCancelled else { return cancelled }
     let expected = value.replacingCharacters(in: part, with: result)
     if old.length == 0 && route != .entireField {
-      guard !Task.isCancelled, select(target) else { return EditResult("Слово не выделено") }
+      let nativeWord = route == .wordInput && WordInput.followsSpace(value, target: target)
+      if nativeWord {
+        guard let pair = WordInput.selectWordEvents(), q.pid > 0, sameField(), range(e) == old,
+          CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty,
+          !Task.isCancelled
+        else { return cancelled }
+        WordInput.send(pair, to: q.pid)
+      } else {
+        guard !Task.isCancelled, select(target) else { return EditResult("Слово не выделено") }
+      }
       let selected = await waitForEditor {
         guard let current = self.currentText(q.pid), current.utf16.elementsEqual(value.utf16),
           let field = self.commandField, let pos = self.range(field)
         else { return .changed }
-        if pos == old { return .pending }
+        if pos == old || (pos.length == 0 && pos.location == target.location) { return .pending }
         guard pos == target else { return .changed }
         return self.selectionMatches(q.pid, target, value, s) ? .ready : .pending
       }
       guard selected else {
         if generation == q.generation, same(target, value), old.length == 0 { _ = select(old) }
-        return EditResult("Редактор не подтвердил выделение")
+        if nativeWord, generation == q.generation, !Task.isCancelled, let pos = range(e),
+          pos != target,
+          pos.length > 0, pos.upperBound == old.location, same(pos, value)
+        {
+          _ = select(old)
+        }
+        return EditResult(
+          nativeWord ? "Codex не подтвердил границы слова" : "Редактор не подтвердил выделение")
       }
     }
     var submitted = false

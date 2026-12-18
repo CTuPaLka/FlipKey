@@ -64,6 +64,23 @@ func testReplacement() {
 
 if CommandLine.arguments.contains("--test") {
   testReplacement()
+  let sample = "qwewqe ewr qwewq"
+  for (offset, size, converted) in [(7, 3, "уцк"), (11, 5, "йцуцй")] {
+    let left = (sample as NSString).substring(to: offset + size)
+    let target = correctionRange(left, offset + size, Boundary("qwewqe", 6))!
+    precondition(target == NSRange(location: offset, length: size))
+    precondition(WordInput.followsSpace(sample, target: target))
+    precondition(flip((sample as NSString).substring(with: target)) == converted)
+  }
+  precondition(!WordInput.followsSpace(sample, target: NSRange(location: 0, length: 6)))
+  precondition(!WordInput.followsSpace(sample, target: NSRange(location: 8, length: 2)))
+  let arrows = WordInput.selectWordEvents()!
+  for event in [arrows.0, arrows.1] {
+    precondition(
+      event.flags == [.maskShift, .maskAlternate]
+        && event.getIntegerValueField(.keyboardEventKeycode) == 123)
+    precondition(event.getIntegerValueField(.eventSourceUserData) == WordInput.marker)
+  }
   for prefix in ["", "🙂 "] {
     for separator in [" ", "  ", "\u{00a0}"] {
       let first = NSRange(location: prefix.utf16.count, length: 6)
