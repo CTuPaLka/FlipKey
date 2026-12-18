@@ -29,7 +29,8 @@ enum WordInput {
   static func accepts(_ text: String) -> Bool {
     (1...20).contains(text.utf16.count)
       && text.allSatisfy {
-        forward[$0] != nil || backward[$0] != nil || $0.isNumber || $0 == " " || $0 == "_"
+        forward[$0] != nil || backward[$0] != nil || $0.isNumber || $0 == " " || $0 == "\u{00a0}"
+          || $0 == "_"
       }
   }
   static func events(_ text: String) -> (CGEvent, CGEvent)? {
@@ -81,6 +82,15 @@ struct EditResult: Sendable {
     self.english = english
     self.success = success
   }
+}
+
+// A collapsed caret at the start of our own replacement is a known editor
+// response. Never move a caret elsewhere or override a different selection.
+func replacementPosition(_ position: NSRange, changed: NSRange, automatic: Bool) -> NSRange? {
+  let end = NSRange(location: changed.upperBound, length: 0)
+  if position == end || position == changed { return automatic ? end : changed }
+  if automatic && position == NSRange(location: changed.location, length: 0) { return end }
+  return nil
 }
 
 struct LastEdit {
@@ -217,6 +227,23 @@ actor Editor {
       text as CFString) == .success
   }
 
+  // A Chromium re-render can collapse the selection after the source changes.
+  // Re-check once, only while this same command still owns the field.
+  func settleCaret(_ q: EditRequest) async {
+    guard q.codex, q.layout, !Task.isCancelled, let (field, edit) = previous,
+      edit.boundary != nil, let commandField, CFEqual(field, commandField)
+    else { return }
+    do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
+    guard !Task.isCancelled, generation == q.generation,
+      let text = currentText(q.pid), text.hashValue == edit.document,
+      let pos = range(field),
+      let desired = replacementPosition(
+        pos, changed: NSRange(location: edit.location, length: edit.length), automatic: true),
+      pos != desired, !Task.isCancelled
+    else { return }
+    _ = selectRange(field, CFRange(location: desired.location, length: 0))
+  }
+
   func run(_ q: EditRequest, repeatCommand: Bool) async -> EditResult {
     let cancelled = EditResult("Операция отменена")
     guard !Task.isCancelled, q.generation >= generation else { return cancelled }
@@ -346,11 +373,10 @@ actor Editor {
       return EditResult("Проверьте текст — ответ редактора отличается")
     }
     let changed = NSRange(location: target.location, length: result.utf16.count)
-    let caret = NSRange(location: changed.upperBound, length: 0)
-    let desired = old.length == 0 ? caret : changed
     let language = q.layout ? englishTarget(s) : nil
     guard !Task.isCancelled, sameField(), let position = range(e) else { return cancelled }
-    guard position == caret || position == changed else {
+    guard let desired = replacementPosition(position, changed: changed, automatic: old.length == 0)
+    else {
       return EditResult("Текст изменён, курсор перемещён", language, success: true)
     }
     if position != desired {

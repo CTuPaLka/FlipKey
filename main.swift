@@ -64,6 +64,30 @@ func testReplacement() {
 
 if CommandLine.arguments.contains("--test") {
   testReplacement()
+  for prefix in ["", "🙂 "] {
+    for separator in [" ", "  ", "\u{00a0}"] {
+      let first = NSRange(location: prefix.utf16.count, length: 6)
+      let start = NSRange(location: first.location, length: 0)
+      let end = NSRange(location: first.upperBound, length: 0)
+      precondition(replacementPosition(start, changed: first, automatic: true) == end)
+      precondition(replacementPosition(start, changed: first, automatic: false) == nil)
+      precondition(replacementPosition(end, changed: first, automatic: false) == first)
+      precondition(
+        replacementPosition(
+          NSRange(location: first.location + 1, length: 0), changed: first, automatic: true) == nil)
+      let text = prefix + flip("йцуйцу") + separator + "руддщ"
+      let second = correctionRange(text, text.utf16.count, Boundary("qweqwe", end.location))!
+      precondition(second == NSRange(location: end.location + separator.utf16.count, length: 5))
+      let word = (text as NSString).substring(with: second)
+      precondition(
+        (text as NSString).replacingCharacters(in: second, with: flip(word)) == prefix + "qweqwe"
+          + separator + "hello")
+      precondition(
+        replacementPosition(
+          NSRange(location: second.location, length: 0), changed: second, automatic: true)?.location
+          == text.utf16.count)
+    }
+  }
   precondition(flip("йцуйцу") == "qweqwe")
   precondition(WordInput.events("abc\n") == nil && WordInput.events("x\t") == nil)
   precondition(WordInput.events(String(repeating: "a", count: 21)) == nil)
@@ -229,7 +253,9 @@ final class Controller: NSObject, NSApplicationDelegate {
   var busyAction = ""
   var busyPID: pid_t?
   var suspendedBySystem = false
+  var caretCheck: Task<Void, Never>?
   func reset() {
+    caretCheck?.cancel()
     active?.cancel()
     active = nil
     queued = nil
@@ -400,6 +426,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         reset()
         return false
       }
+      caretCheck?.cancel()
       if swallowed.contains(code) { return true }
       if !recording.isEmpty && code == 53 && f.isEmpty {
         cancel()
@@ -457,6 +484,7 @@ final class Controller: NSObject, NSApplicationDelegate {
   }
   func submit(_ action: String, repeatCommand: Bool = false) {
     guard !paused, recording.isEmpty else { return }
+    caretCheck?.cancel()
     if !repeatCommand && action == "layout" {
       received += 1
       if item != nil { Task { self.menu() } }
@@ -523,6 +551,9 @@ final class Controller: NSObject, NSApplicationDelegate {
       } else {
         status = output.message
         menu()
+      }
+      if queued == nil && q.codex && q.layout {
+        caretCheck = Task { [editor] in await editor.settleCaret(q) }
       }
       if let next = queued {
         queued = nil
