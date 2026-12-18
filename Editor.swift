@@ -132,18 +132,18 @@ actor Editor {
       text as CFString) == .success
   }
 
-  // A Chromium re-render can collapse the selection after the source changes.
+  // A redraw after a source switch can restore the selection or move the caret.
   // Re-check once, only while this same command still owns the field.
   func settleCaret(_ q: EditRequest) async {
     guard q.layout, !Task.isCancelled, let (field, edit) = previous,
-      edit.boundary != nil, let commandField, CFEqual(field, commandField)
+      let commandField, CFEqual(field, commandField)
     else { return }
     do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
     guard !Task.isCancelled, generation == q.generation,
       let text = currentText(q.pid), text.hashValue == edit.document,
       let pos = range(field),
       let desired = replacementPosition(
-        pos, changed: NSRange(location: edit.location, length: edit.length), automatic: true),
+        pos, changed: NSRange(location: edit.location, length: edit.length), collapse: true),
       pos != desired, !Task.isCancelled
     else { return }
     _ = selectRange(field, CFRange(location: desired.location, length: 0))

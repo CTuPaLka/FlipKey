@@ -19,10 +19,12 @@ extension Editor {
     else { return EditResult("Нельзя проверить текст поля") }
     let prior = previous.flatMap { CFEqual(e, $0.0) && q.layout ? $0.1 : nil }
     let undo = prior.flatMap { q.remember && $0.matches(value, old) ? $0.original : nil }
+    // A repeated correction still targets the whole former selection.
+    let repeatSelection = prior.map { $0.boundary == nil && $0.matches(value, old) } ?? false
     let target: NSRange
     if old.length > 0 {
       target = old
-    } else if undo != nil, let prior {
+    } else if undo != nil || repeatSelection, let prior {
       target = NSRange(location: prior.location, length: prior.length)
     } else {
       let left = String(value[..<span.lowerBound])
@@ -131,8 +133,7 @@ extension Editor {
     }
     if generation == q.generation { previous = nil }
     guard outcome == .confirmed else {
-      if generation == q.generation, route != .entireField, old.length == 0, same(target, value)
-      {
+      if generation == q.generation, route != .entireField, old.length == 0, same(target, value) {
         _ = select(old)
       }
       if outcome == .cancelled { return cancelled }
@@ -147,9 +148,23 @@ extension Editor {
     let changed = NSRange(location: target.location, length: result.utf16.count)
     let language = q.layout ? englishTarget(s) : nil
     guard !Task.isCancelled, sameField(), let position = range(e) else { return cancelled }
-    guard let desired = replacementPosition(position, changed: changed, automatic: old.length == 0)
+    guard
+      let desired = replacementPosition(
+        position, changed: changed, collapse: q.layout || old.length == 0)
     else {
       return EditResult("Текст изменён, курсор перемещён", language, success: true)
+    }
+    // The edit is confirmed. Keep the range for a delayed redraw even if AX lags.
+    if q.layout {
+      let core = withoutSpaces(result)
+      let marker =
+        old.length == 0 && !repeatSelection
+        ? Boundary(core, target.location + core.utf16.count) : nil
+      remember(
+        e,
+        LastEdit(
+          location: target.location, length: changed.length, document: expected.hashValue,
+          original: q.remember && target.length <= 4096 ? s : nil, boundary: marker))
     }
     if position != desired {
       guard same(position, expected), !Task.isCancelled, select(desired) else {
@@ -166,15 +181,6 @@ extension Editor {
     guard positioned else {
       guard !Task.isCancelled, sameField() else { return cancelled }
       return EditResult("Текст изменён, проверьте выделение", language, success: true)
-    }
-    if q.layout {
-      let core = withoutSpaces(result)
-      let marker = old.length == 0 ? Boundary(core, target.location + core.utf16.count) : nil
-      remember(
-        e,
-        LastEdit(
-          location: target.location, length: changed.length, document: expected.hashValue,
-          original: q.remember && target.length <= 4096 ? s : nil, boundary: marker))
     }
     return EditResult(
       q.layout ? "Текст исправлен" : "Регистр изменён", q.layout ? englishTarget(s) : nil,

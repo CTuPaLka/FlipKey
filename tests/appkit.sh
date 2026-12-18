@@ -3,7 +3,9 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cat > "$tmp/main.swift" <<'SWIFT'
+cd "$(dirname "$0")/.."
+cat Sources/FlipKeyCore/TextCore.swift EditPlan.swift > "$tmp/main.swift"
+cat >> "$tmp/main.swift" <<'SWIFT'
 import AppKit
 
 final class Editor: NSTextView {
@@ -61,6 +63,20 @@ for separator in [" ", "  ", "\u{00a0}"] {
         expected += replacement
         precondition(input.string == expected)
         precondition(input.selectedRange() == NSRange(location:expected.utf16.count,length:0))
+    }
+}
+// Simulate editors that reselect the result or move the caret to its start.
+for (prefix, result, suffix) in [("", "Привет мир", ""), ("🙂 ", "Привет", " дальше"), ("", "один\nдва", "")] {
+    let changed = NSRange(location: prefix.utf16.count, length: result.utf16.count)
+    for position in [changed, NSRange(location: changed.location, length: 0)] {
+        let view = NSTextView(frame: NSRect(x:0,y:0,width:320,height:100))
+        view.string = prefix + result + suffix
+        view.setSelectedRange(position)
+        let desired = replacementPosition(view.selectedRange(), changed: changed, collapse: true)!
+        view.accessibilitySetValue(NSValue(range: desired), forAttribute: .selectedTextRange)
+        precondition(view.selectedRange() == NSRange(location: changed.upperBound, length: 0))
+        view.insertText("!", replacementRange: view.selectedRange())
+        precondition(view.string == prefix + result + "!" + suffix)
     }
 }
 let entire = NSTextView(frame: NSRect(x:0,y:0,width:320,height:100))

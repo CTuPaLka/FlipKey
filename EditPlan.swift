@@ -94,10 +94,10 @@ struct EditResult: Sendable {
 
 // A collapsed caret at the start of our own replacement is a known editor
 // response. Never move a caret elsewhere or override a different selection.
-func replacementPosition(_ position: NSRange, changed: NSRange, automatic: Bool) -> NSRange? {
+func replacementPosition(_ position: NSRange, changed: NSRange, collapse: Bool) -> NSRange? {
   let end = NSRange(location: changed.upperBound, length: 0)
-  if position == end || position == changed { return automatic ? end : changed }
-  if automatic && position == NSRange(location: changed.location, length: 0) { return end }
+  if position == end || position == changed { return collapse ? end : changed }
+  if collapse && position == NSRange(location: changed.location, length: 0) { return end }
   return nil
 }
 

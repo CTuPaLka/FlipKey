@@ -90,12 +90,16 @@ func checkEditing() async {
       let first = NSRange(location: prefix.utf16.count, length: 6)
       let start = NSRange(location: first.location, length: 0)
       let end = NSRange(location: first.upperBound, length: 0)
-      precondition(replacementPosition(start, changed: first, automatic: true) == end)
-      precondition(replacementPosition(start, changed: first, automatic: false) == nil)
-      precondition(replacementPosition(end, changed: first, automatic: false) == first)
+      precondition(replacementPosition(start, changed: first, collapse: true) == end)
+      precondition(replacementPosition(first, changed: first, collapse: true) == end)
+      precondition(replacementPosition(end, changed: first, collapse: true) == end)
+      let other = NSRange(location: first.location, length: 1)
+      precondition(replacementPosition(other, changed: first, collapse: true) == nil)
+      precondition(replacementPosition(start, changed: first, collapse: false) == nil)
+      precondition(replacementPosition(end, changed: first, collapse: false) == first)
       precondition(
         replacementPosition(
-          NSRange(location: first.location + 1, length: 0), changed: first, automatic: true) == nil)
+          NSRange(location: first.location + 1, length: 0), changed: first, collapse: true) == nil)
       let text = prefix + flip("йцуйцу") + separator + "руддщ"
       let second = correctionRange(text, text.utf16.count, Boundary("qweqwe", end.location))!
       precondition(second == NSRange(location: end.location + separator.utf16.count, length: 5))
@@ -105,7 +109,7 @@ func checkEditing() async {
           + separator + "hello")
       precondition(
         replacementPosition(
-          NSRange(location: second.location, length: 0), changed: second, automatic: true)?.location
+          NSRange(location: second.location, length: 0), changed: second, collapse: true)?.location
           == text.utf16.count)
     }
   }
