@@ -7,6 +7,12 @@ if grep -nE 'NSPasteboard|UIPasteboard|pasteboardItems|clearContents[(]|pb(copy|
   echo 'Unexpected clipboard or synthetic paste path' >&2
   exit 1
 fi
+# Secure Input is advisory. The editor still rejects password fields.
+if grep -n 'IsSecureEventInputEnabled' Editor.swift || grep -n 'if .*IsSecureEventInputEnabled' main.swift; then
+  echo 'Unexpected global Secure Input gate' >&2
+  exit 1
+fi
+grep -q 'kAXSecureTextFieldSubrole' Editor.swift
 if [[ ${CI:-} == true ]] || xcrun --find xctest >/dev/null 2>&1; then
   swift test
 else

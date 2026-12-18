@@ -12,10 +12,10 @@ extension Controller: NSWindowDelegate {
     let available = shortcutsAvailable
     let state =
       paused
-      ? "Пауза" : secureInput ? "Защищённый ввод macOS" : available ? status : "Клавиши недоступны"
+      ? "Пауза" : available ? status : "Клавиши недоступны"
     let symbol =
       paused
-      ? "pause.circle" : available && !secureInput ? "character.bubble" : "exclamationmark.triangle"
+      ? "pause.circle" : available ? "character.bubble" : "exclamationmark.triangle"
     let title = "FlipKey · " + state
     let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
     icon?.isTemplate = true
@@ -31,7 +31,7 @@ extension Controller: NSWindowDelegate {
     }
     add(title)
     if secureInput {
-      add("Выйдите из поля пароля. Повторная проверка автоматическая.")
+      add("Secure Input активен. macOS может не передать сочетание.")
     }
     add("Получено команд исправления: " + String(received))
     add("Проверить состояние", #selector(refreshState))

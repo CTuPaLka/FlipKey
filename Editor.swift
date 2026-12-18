@@ -87,8 +87,7 @@ actor Editor {
     return e
   }
   private func permitted(_ e: AXUIElement) -> Bool {
-    guard !IsSecureEventInputEnabled(),
-      let role = readAX(e, kAXRoleAttribute) as? String,
+    guard let role = readAX(e, kAXRoleAttribute) as? String,
       ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role)
     else { return false }
     var sub: CFTypeRef?
@@ -150,7 +149,7 @@ actor Editor {
 
   // Keep AX handles actor-isolated even in synchronous verification callbacks.
   private func writeSelection(_ text: String, route: WriteRoute) -> Bool {
-    guard !Task.isCancelled, !IsSecureEventInputEnabled(), let field = commandField else {
+    guard !Task.isCancelled, let field = commandField, permitted(field), !Task.isCancelled else {
       return false
     }
     return AXUIElementSetAttributeValue(
@@ -163,7 +162,6 @@ actor Editor {
     guard !Task.isCancelled, q.generation >= generation else { return cancelled }
     if q.generation != generation { forget(q.generation) }
     AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.18)
-    guard !IsSecureEventInputEnabled() else { return EditResult("Защищённый ввод macOS") }
     guard let e = focused(q.pid) else { return EditResult("Не найдено активное поле") }
     guard permitted(e) else { return EditResult("Поле защищено или имеет неподдерживаемую роль") }
     guard let old = range(e) else { return EditResult("Редактор не показывает позицию курсора") }

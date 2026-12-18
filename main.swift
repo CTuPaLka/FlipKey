@@ -296,8 +296,6 @@ final class Controller: NSObject, NSApplicationDelegate {
     let secure = IsSecureEventInputEnabled()
     if secureInput != secure {
       secureInput = secure
-      clearKeys()
-      status = "Готово"
       menu()
     }
     guard !suspendedBySystem else { return }
@@ -460,11 +458,6 @@ final class Controller: NSObject, NSApplicationDelegate {
       }
       if action == "source" {
         switchSource()
-        return
-      }
-      if IsSecureEventInputEnabled() {
-        secureInput = true
-        menu()
         return
       }
       guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else {
