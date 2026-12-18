@@ -11,6 +11,7 @@ func englishTarget(_ s:String)->Bool? {
  if backward[c] != nil {return true}
  if forward[c] != nil {return false}
  }
+ if let c=s.last(where:{!$0.isWhitespace}),c=="," || c=="<" {return false}
  return nil
 }
 func flip(_ s:String)->String {
@@ -31,7 +32,7 @@ func change(_ s:String,_ mode:Int)->String {
  return s.map{$0.isUppercase ? $0.lowercased():$0.uppercased()}.joined()
 }
 func last(_ s:String)->NSRange? {
- guard let m = try? NSRegularExpression(pattern:"[\\p{L}\\p{M}\\d_\\[\\];',.`]+\\z").firstMatch(in:s,range:NSRange(location:0,length:s.utf16.count)) else{return nil}
+ guard let m = try? NSRegularExpression(pattern:"[\\p{L}\\p{M}\\d_\\[\\];',.<>`]+\\z").firstMatch(in:s,range:NSRange(location:0,length:s.utf16.count)) else{return nil}
  return m.range
 }
 struct Boundary {
@@ -70,6 +71,19 @@ func correctionRange(_ s:String,_ cursor:Int,_ prior:Boundary?)->NSRange? {
  guard let r=suffixRange(core,cursor-spaces,prior) else{return nil}
  return NSRange(location:r.location,length:r.length+spaces)
 }
+// Option-Shift-Left can stop at a comma inside a mistyped Russian word.
+// Extend only when the editor value agrees with the actual selection.
+func commaPrefix(_ value:String?,_ cursor:Int,_ selected:String)->String? {
+ guard let value,cursor>=selected.utf16.count,cursor<=value.utf16.count else{return nil}
+ let start=cursor-selected.utf16.count
+ let field=value as NSString
+ guard field.substring(with:NSRange(location:start,length:selected.utf16.count))==selected else{return nil}
+ let left=field.substring(to:start)
+ guard left.last=="," || left.last=="<" || selected.first=="," || selected.first=="<" else{return nil}
+ let extra=left.reversed().prefix(257).prefix { $0.isLetter || $0=="," || $0=="<" || $0=="'" || $0==";" || $0=="[" || $0=="]" || $0=="." }
+ guard !extra.isEmpty,extra.count<=256 else{return nil}
+ return String(extra.reversed())
+}
 if CommandLine.arguments.contains("--test"){
  precondition(flip("Ghbdtn") == "Привет" && flip("руддщ") == "hello")
  precondition(flip("Привет, мир.") == "Ghbdtn? vbh/")
@@ -101,6 +115,15 @@ if CommandLine.arguments.contains("--test"){
  precondition(flip("йцуйцуqweqweйцуйцйу")=="qweqweйцуйцуqweqwqe")
  precondition(englishTarget("йцqw")==false && englishTarget("qwйц")==true)
  precondition(suffixRange("qweqweйц",8,Boundary("йц",8))==NSRange(location:6,length:2))
+ for (input,output) in [(",","б"),("<","Б"),("hf,jnf","работа"),(",fyfy","банан"),("rhf, ","краб "),("hf,,b","рабби")] {
+ precondition(flip(input)==output && flip(output)==input)
+ }
+ precondition(englishTarget(", ")==false && englishTarget("б")==true)
+ precondition(commaPrefix("hf,jnf",6,"jnf")=="hf,")
+ precondition(commaPrefix("🙂 hf,jnf ",10,"jnf ")=="hf,")
+ precondition(commaPrefix("rhf,",4,",")=="rhf")
+ precondition(commaPrefix("a, test",7,"test")==nil)
+ precondition(commaPrefix("hf,jnf",6,"abc")==nil)
  print("OK");exit(0)
 }
 let prefs = UserDefaults.standard
@@ -306,6 +329,21 @@ class Controller:NSObject,NSApplicationDelegate {
  let prior=self.marker.flatMap{CFEqual($0.0,e) && k=="layout" ? $0.1:nil}
  if k=="layout",!retry,r.location>0,withoutSpaces(selected).isEmpty {
  return self.expand(k,e,old,value,true)
+ }
+ if k=="layout",let extra=commaPrefix(value,old.location,selected) {
+ let full=extra+selected
+ if let match=correctionRange(full,old.location,prior), match.length>r.length {
+ let wanted=(full as NSString).substring(with:match)
+ let count=wanted.count-selected.count
+ guard count>0 else{self.arrow(e,124,[]);return}
+ self.busy=true
+ for _ in 0..<count {self.arrow(e,123,.maskShift)}
+ DispatchQueue.main.asyncAfter(deadline:.now()+0.09){
+ self.busy=false
+ self.replace(k,e,old,CFRange(location:old.location-match.length,length:match.length),value,wanted)
+ }
+ return
+ }
  }
  guard let suffix=(k=="layout" ? correctionRange(selected,old.location,prior):suffixRange(selected,old.location,prior)) else{
  self.arrow(e,124,[]);self.status="Нет новых символов";self.menu();return
