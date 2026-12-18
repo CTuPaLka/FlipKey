@@ -64,6 +64,18 @@ func testReplacement() {
 
 if CommandLine.arguments.contains("--test") {
   testReplacement()
+  precondition(flip("йцуйцу") == "qweqwe")
+  precondition(WordInput.events("abc\n") == nil && WordInput.events("x\t") == nil)
+  precondition(WordInput.events(String(repeating: "a", count: 21)) == nil)
+  for text in ["qweqwe", "Привет", "йцуйцу "] {
+    let (down, up) = WordInput.events(text)!
+    precondition(down.type == .keyDown && up.type == .keyUp && down.flags.isEmpty)
+    var buf = [UniChar](repeating: 0, count: 20)
+    var count = 0
+    down.keyboardGetUnicodeString(
+      maxStringLength: 20, actualStringLength: &count, unicodeString: &buf)
+    precondition(String(utf16CodeUnits: buf, count: count) == text)
+  }
   var checks = 0
   let delayed = await waitForEditor {
     checks += 1
@@ -368,6 +380,7 @@ final class Controller: NSObject, NSApplicationDelegate {
       }
       return false
     }
+    if e.getIntegerValueField(.eventSourceUserData) == WordInput.marker { return false }
     let code = Int(e.getIntegerValueField(.keyboardEventKeycode))
     if t == .keyUp { return swallowed.remove(code) != nil }
     if paused && recording.isEmpty { return false }
@@ -491,6 +504,7 @@ final class Controller: NSObject, NSApplicationDelegate {
           "com.sublimetext.4",
         ].contains(id) || id.hasPrefix("com.jetbrains.")
       let q = EditRequest(
+        codex: id == "com.openai.codex",
         pid: pid, layout: action == "layout", word: prefs.bool(forKey: "word"),
         protect: code && prefs.bool(forKey: "protectCode"),
         remember: prefs.bool(forKey: "rememberOriginal"), mode: prefs.integer(forKey: "mode"),

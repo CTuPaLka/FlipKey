@@ -22,8 +22,33 @@ func waitForEditor(
   return false
 }
 
+// Chromium editors can expose a writable AXSelectedText yet ignore the setter.
+// Never split a replacement across events or send shortcuts / Return.
+enum WordInput {
+  static let marker: Int64 = 0x464C_4950_574F_5244
+  static func accepts(_ text: String) -> Bool {
+    (1...20).contains(text.utf16.count)
+      && text.allSatisfy {
+        forward[$0] != nil || backward[$0] != nil || $0.isNumber || $0 == " " || $0 == "_"
+      }
+  }
+  static func events(_ text: String) -> (CGEvent, CGEvent)? {
+    guard accepts(text),
+      let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+      let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
+    else { return nil }
+    let units = Array(text.utf16)
+    for event in [down, up] {
+      event.flags = []
+      event.setIntegerValueField(.eventSourceUserData, value: marker)
+      event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+    }
+    return (down, up)
+  }
+}
+
 enum WriteRoute: Equatable {
-  case selection, entireField
+  case selection, entireField, wordInput
 
   static func choose(selectedWritable: Bool, valueWritable: Bool, target: NSRange, length: Int)
     -> Self?
@@ -37,6 +62,7 @@ enum WriteRoute: Equatable {
 }
 
 struct EditRequest: Sendable {
+  let codex: Bool
   let pid: pid_t
   let layout: Bool
   let word: Bool
@@ -169,12 +195,25 @@ actor Editor {
   }
 
   // Keep AX handles actor-isolated even in synchronous verification callbacks.
-  private func writeSelection(_ text: String, route: WriteRoute) -> Bool {
+  private func writeSelection(_ text: String, route: WriteRoute, pid: pid_t, target: NSRange)
+    -> Bool
+  {
     guard !Task.isCancelled, let field = commandField, permitted(field), !Task.isCancelled else {
       return false
     }
+    if route == .wordInput {
+      guard let (down, up) = WordInput.events(text), pid > 0, let now = focused(pid),
+        CFEqual(field, now),
+        range(field) == target,
+        CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty,
+        !Task.isCancelled
+      else { return false }
+      down.postToPid(pid)
+      up.postToPid(pid)
+      return true
+    }
     return AXUIElementSetAttributeValue(
-      field, (route == .selection ? kAXSelectedTextAttribute : kAXValueAttribute) as CFString,
+      field, (route != .entireField ? kAXSelectedTextAttribute : kAXValueAttribute) as CFString,
       text as CFString) == .success
   }
 
@@ -213,18 +252,20 @@ actor Editor {
     guard let part = Range(target, in: value), String.Index(part.lowerBound, within: value) != nil,
       String.Index(part.upperBound, within: value) != nil
     else { return cancelled }
-    let direct = writable(e, kAXSelectedTextAttribute)
-    guard
-      let route = WriteRoute.choose(
-        selectedWritable: direct, valueWritable: !direct && writable(e, kAXValueAttribute),
-        target: target, length: value.utf16.count)
-    else { return EditResult("Недоступна частичная замена. Выделите весь текст") }
     let s = String(value[part])
     if old.length == 0 && q.protect && undo == nil && needsExplicitSelection(s) {
       return EditResult("Выделите фрагмент кода вручную")
     }
     let result = undo ?? (q.layout ? flip(s) : change(s, q.mode))
     guard result != s else { return EditResult("Нет изменений") }
+    let direct = writable(e, kAXSelectedTextAttribute)
+    guard
+      let route = q.codex && WordInput.accepts(result)
+        ? WriteRoute.wordInput
+        : WriteRoute.choose(
+          selectedWritable: direct, valueWritable: !direct && writable(e, kAXValueAttribute),
+          target: target, length: value.utf16.count)
+    else { return EditResult("Недоступна частичная замена. Выделите весь текст") }
     for _ in 0..<80 {
       if CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty { break }
       do { try await Task.sleep(for: .milliseconds(25)) } catch { return cancelled }
@@ -247,7 +288,7 @@ actor Editor {
     }
     guard !Task.isCancelled, same(old, value), !Task.isCancelled else { return cancelled }
     let expected = value.replacingCharacters(in: part, with: result)
-    if old.length == 0 && route == .selection {
+    if old.length == 0 && route != .entireField {
       guard !Task.isCancelled, select(target) else { return EditResult("Слово не выделено") }
       let selected = await waitForEditor {
         guard let current = self.currentText(q.pid), current.utf16.elementsEqual(value.utf16),
@@ -268,12 +309,12 @@ actor Editor {
       value: value, target: CFRange(location: target.location, length: target.length), original: s,
       result: result,
       stillSelected: {
-        if route == .selection { return selectionMatches(q.pid, target, value, s) }
+        if route != .entireField { return selectionMatches(q.pid, target, value, s) }
         guard let field = commandField, let current = currentText(q.pid) else { return false }
         return current.utf16.elementsEqual(value.utf16) && range(field) == old && !Task.isCancelled
       },
       write: {
-        submitted = writeSelection($0, route: route)
+        submitted = writeSelection($0, route: route, pid: q.pid, target: target)
         return submitted
       },
       readBack: {
@@ -290,12 +331,19 @@ actor Editor {
     }
     if generation == q.generation { previous = nil }
     guard outcome == .confirmed else {
-      if generation == q.generation && route == .selection && old.length == 0 && same(target, value)
+      if generation == q.generation && route != .entireField && old.length == 0
+        && same(target, value)
       {
         _ = select(old)
       }
-      return outcome == .cancelled
-        ? cancelled : EditResult("Проверьте текст — замена не подтверждена")
+      if outcome == .cancelled { return cancelled }
+      if !submitted { return EditResult("Редактор отклонил запись") }
+      if observed?.utf16.elementsEqual(value.utf16) == true {
+        return EditResult(
+          route == .wordInput
+            ? "Codex не подтвердил ввод слова" : "Редактор не подтвердил запись AX")
+      }
+      return EditResult("Проверьте текст — ответ редактора отличается")
     }
     let changed = NSRange(location: target.location, length: result.utf16.count)
     let caret = NSRange(location: changed.upperBound, length: 0)
