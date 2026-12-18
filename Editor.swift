@@ -91,6 +91,25 @@ actor Editor {
     else { return nil }
     return NSRange(location: r.location, length: r.length)
   }
+  private func currentText(_ pid: pid_t) -> String? {
+    guard let field = commandField, let current = focused(pid),
+      CFEqual(field, current), permitted(field)
+    else { return nil }
+    return readAX(field, kAXValueAttribute) as? String
+  }
+
+  private func selectionMatches(
+    _ pid: pid_t, _ target: NSRange, _ value: String, _ original: String
+  ) -> Bool {
+    guard !Task.isCancelled, let field = commandField, let text = currentText(pid),
+      text.utf16.elementsEqual(value.utf16),
+      let selected = readAX(field, kAXSelectedTextAttribute) as? String,
+      selected.utf16.elementsEqual(original.utf16),
+      range(field) == target, let current = focused(pid), CFEqual(field, current)
+    else { return false }
+    return !Task.isCancelled
+  }
+
   // Keep AX handles actor-isolated even in synchronous verification callbacks.
   private func writeSelection(_ text: String) -> Bool {
     guard !Task.isCancelled, let field = commandField else { return false }
@@ -172,16 +191,10 @@ actor Editor {
     let outcome = replaceOnce(
       value: value, target: CFRange(location: target.location, length: target.length), original: s,
       result: result,
-      stillSelected: {
-        guard !Task.isCancelled, same(target, value),
-          let selected = readAX(e, kAXSelectedTextAttribute) as? String
-        else { return false }
-        return selected.utf16.elementsEqual(s.utf16) && sameField() && range(e) == target
-          && !Task.isCancelled
-      },
+      stillSelected: { selectionMatches(q.pid, target, value, s) },
       write: { writeSelection($0) },
       readBack: {
-        expected = sameField() ? readAX(e, kAXValueAttribute) as? String : nil
+        expected = currentText(q.pid)
         return expected
       })
     previous = nil
