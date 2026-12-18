@@ -94,7 +94,54 @@ func keyPrefix(_ value:String?,_ cursor:Int,_ selected:String)->String? {
  guard !extra.isEmpty,extra.count<=256 else{return nil}
  return String(extra.reversed())
 }
+enum ReplacementOutcome {
+ case cancelled, unconfirmed, confirmed
+}
+
+// The editor may apply a write even if its reply times out. Never retry it.
+func replaceOnce(value: String, target: CFRange, original: String, result: String,
+                 stillSelected: () -> Bool, write: (String) -> Bool,
+                 readBack: () -> String?) -> ReplacementOutcome {
+ guard target.location >= 0, target.length > 0,
+       target.length == original.utf16.count,
+       target.location <= value.utf16.count - target.length,
+       let span = Range(NSRange(location: target.location, length: target.length), in: value),
+       value[span].utf16.elementsEqual(original.utf16) else { return .cancelled }
+
+ let expected = value.replacingCharacters(in: span, with: result)
+ guard stillSelected() else { return .cancelled }
+ guard write(result), let after = readBack(),
+       after.utf16.elementsEqual(expected.utf16) else { return .unconfirmed }
+ return .confirmed
+}
+
+func testReplacement() {
+ let field = "🙂 Ghbdtn!"
+ func check(_ outcome: ReplacementOutcome, target: CFRange = CFRange(location: 3, length: 6),
+            current: Bool = true, accepted: Bool = true, after: String? = "🙂 Привет!") {
+  var writes = [String]()
+  let actual = replaceOnce(value: field, target: target, original: "Ghbdtn", result: "Привет",
+                           stillSelected: { current },
+                           write: { writes.append($0); return accepted },
+                           readBack: { after })
+  precondition(actual == outcome)
+  precondition(writes == (outcome == .cancelled ? [] : ["Привет"]))
+ }
+ check(.confirmed)
+ check(.cancelled, current: false)
+ check(.cancelled, target: CFRange(location: 2, length: 6))
+ check(.cancelled, target: CFRange(location: Int.max, length: 6))
+ check(.unconfirmed, accepted: false)
+ check(.unconfirmed, after: nil)
+ check(.unconfirmed, after: field)
+ check(.unconfirmed, after: "🙂 Привет?")
+ precondition(replaceOnce(value: "aßb", target: CFRange(location: 1, length: 1),
+                         original: "ß", result: "SS", stillSelected: { true },
+                         write: { $0 == "SS" }, readBack: { "aSSb" }) == .confirmed)
+}
+
 if CommandLine.arguments.contains("--test"){
+ testReplacement()
  precondition(flip("Ghbdtn") == "Привет" && flip("руддщ") == "hello")
  precondition(flip("Привет, мир.") == "Ghbdtn? vbh/")
  precondition(last("🙂 abc  ") == nil && last("abc\n")==nil && last("abc\t")==nil)
@@ -315,11 +362,12 @@ class Controller:NSObject,NSApplicationDelegate {
  return (obj as! AXUIElement)
  }
  var marker:(AXUIElement,Boundary)?
- func arrow(_ e:AXUIElement,_ code:CGKeyCode,_ flags:CGEventFlags){
+ enum Arrow: CGKeyCode { case left = 123, right = 124 }
+ func arrow(_ e:AXUIElement,_ code:Arrow,_ flags:CGEventFlags){
  var pid:pid_t=0
  guard AXUIElementGetPid(e,&pid) == .success else{return}
  for down in [true,false] {
- guard let event=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:down) else{return}
+ guard let event=CGEvent(keyboardEventSource:nil,virtualKey:code.rawValue,keyDown:down) else{return}
  event.flags=flags
  event.postToPid(pid)
  }
@@ -327,13 +375,17 @@ class Controller:NSObject,NSApplicationDelegate {
  func edit(_ k:String){
  guard let e=focused(),readAX(e,"AXSubrole") as? String != "AXSecureTextField",let old=range(e) else{return fail("Поле не поддерживается")}
  AXUIElementSetMessagingTimeout(e,0.3)
- let value=readAX(e,"AXValue") as? String
+ if old.length == 0 && (!prefs.bool(forKey:"word") || old.location == 0) { return }
+ // Refuse unsupported editors before synthesizing a selection.
+ var writable = DarwinBoolean(false)
+ guard AXUIElementIsAttributeSettable(e, kAXSelectedTextAttribute as CFString, &writable) == .success,
+       writable.boolValue else { return fail("Редактор не разрешает замену через Accessibility") }
+ guard let value = readAX(e,"AXValue") as? String else { return fail("Нельзя проверить текст поля") }
  if old.length>0 {
  marker=nil
  return replace(k,e,old,old,value,nil)
  }
- guard prefs.bool(forKey:"word"),old.location>0 else{return}
- if let value,old.location<=value.utf16.count,
+ if old.location<=value.utf16.count,
  (value as NSString).substring(to:old.location).last?.isWhitespace==true,
  (k != "layout" || withoutSpaces(value)==value),
  old.location==value.utf16.count {
@@ -341,13 +393,13 @@ class Controller:NSObject,NSApplicationDelegate {
  }
  expand(k,e,old,value,false)
  }
- func expand(_ k:String,_ e:AXUIElement,_ old:CFRange,_ value:String?,_ retry:Bool){
+ func expand(_ k:String,_ e:AXUIElement,_ old:CFRange,_ value:String,_ retry:Bool){
  busy=true
- arrow(e,123,[.maskShift,.maskAlternate])
+ arrow(e,.left,[.maskShift,.maskAlternate])
  DispatchQueue.main.asyncAfter(deadline:.now()+0.095){
  self.busy=false
- guard let focus=self.focused(),CFEqual(e,focus),let r=self.range(e),r.length>0,r.location+r.length==old.location else{return self.fail("Слово не выделено")}
- guard let selected=readAX(e,"AXSelectedText") as? String,selected.utf16.count==r.length else{self.arrow(e,124,[]);return self.fail("Текст недоступен")}
+ guard !self.paused,let focus=self.focused(),CFEqual(e,focus),let r=self.range(e),r.length>0,r.location+r.length==old.location else{return self.fail("Слово не выделено")}
+ guard let selected=readAX(e,"AXSelectedText") as? String,selected.utf16.count==r.length else{self.arrow(e,.right,[]);return self.fail("Текст недоступен")}
  let prior=self.marker.flatMap{CFEqual($0.0,e) && k=="layout" ? $0.1:nil}
  if k=="layout",!retry,r.location>0,withoutSpaces(selected).isEmpty {
  return self.expand(k,e,old,value,true)
@@ -357,9 +409,9 @@ class Controller:NSObject,NSApplicationDelegate {
  if let match=correctionRange(full,old.location,prior), match.length>r.length {
  let wanted=(full as NSString).substring(with:match)
  let count=wanted.count-selected.count
- guard count>0 else{self.arrow(e,124,[]);return}
+ guard count>0 else{self.arrow(e,.right,[]);return}
  self.busy=true
- for _ in 0..<count {self.arrow(e,123,.maskShift)}
+ for _ in 0..<count {self.arrow(e,.left,.maskShift)}
  DispatchQueue.main.asyncAfter(deadline:.now()+0.09){
  self.busy=false
  self.replace(k,e,old,CFRange(location:old.location-match.length,length:match.length),value,wanted)
@@ -368,68 +420,70 @@ class Controller:NSObject,NSApplicationDelegate {
  }
  }
  guard let suffix=(k=="layout" ? correctionRange(selected,old.location,prior):suffixRange(selected,old.location,prior)) else{
- self.arrow(e,124,[]);self.status="Нет новых символов";self.menu();return
+ self.arrow(e,.right,[]);self.status="Нет новых символов";self.menu();return
  }
  let expected=(selected as NSString).substring(with:suffix)
  let skip=selected.dropLast(expected.count).count
- guard skip<=256 else{self.arrow(e,124,[]);return self.fail("Слишком длинное слово")}
+ guard skip<=256 else{self.arrow(e,.right,[]);return self.fail("Слишком длинное слово")}
  if skip==0 {return self.replace(k,e,old,r,value,expected)}
  self.busy=true
- for _ in 0..<skip {self.arrow(e,124,.maskShift)}
+ for _ in 0..<skip {self.arrow(e,.right,.maskShift)}
  DispatchQueue.main.asyncAfter(deadline:.now()+0.08){
  self.busy=false
  self.replace(k,e,old,CFRange(location:old.location-suffix.length,length:suffix.length),value,expected)
  }
  }
  }
- func replace(_ k:String,_ e:AXUIElement,_ old:CFRange,_ target:CFRange,_ value:String?,_ wanted:String?){
- guard let current=focused(),CFEqual(e,current),let actual=range(e),actual.location==target.location,actual.length==target.length else{return fail("Выделение изменилось")}
- func restore(){if old.length==0 {self.arrow(e,124,[])}}
+ func replace(_ k:String,_ e:AXUIElement,_ old:CFRange,_ target:CFRange,_ value:String,_ wanted:String?){
+ guard !paused,let current=focused(),CFEqual(e,current),let actual=range(e),actual.location==target.location,actual.length==target.length else{return fail("Выделение изменилось")}
+ func restore(){if old.length==0 {self.arrow(e,.right,[])}}
  guard let s=readAX(e,"AXSelectedText") as? String,s.utf16.count==target.length,wanted==nil || wanted==s else{restore();return fail("Текст недоступен")}
  let result=k=="layout" ? flip(s):change(s,prefs.integer(forKey:"mode"))
  guard result != s else{restore();return self.fail("Нет изменений")}
- let board=NSPasteboard.general
- let count=board.changeCount
- var saved=[NSPasteboardItem]()
- for item in board.pasteboardItems ?? [] {
- let copy=NSPasteboardItem()
- for type in item.types {
- guard let data=item.data(forType:type),copy.setData(data,forType:type) else{restore();return self.fail("Буфер занят")}
+ func sameField() -> Bool {
+  guard !paused, let current = focused() else { return false }
+  return CFEqual(current, e)
  }
- saved.append(copy)
+ let outcome = replaceOnce(value: value, target: target, original: s, result: result,
+  stillSelected: {
+   guard sameField(), let text = readAX(e, "AXValue") as? String,
+         text.utf16.elementsEqual(value.utf16),
+         let selected = readAX(e, "AXSelectedText") as? String,
+         selected.utf16.elementsEqual(s.utf16),
+         let now = self.range(e) else { return false }
+   return now.location == target.location && now.length == target.length && sameField()
+  },
+  write: { replacement in
+   AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, replacement as CFString) == .success
+  },
+  readBack: { sameField() ? readAX(e, "AXValue") as? String : nil })
+ marker = nil
+ switch outcome {
+ case .cancelled:
+  return fail("Выделение или текст изменились")
+ case .unconfirmed:
+  return fail("Проверьте текст — замена не подтверждена")
+ case .confirmed:
+  break
  }
- guard board.changeCount==count,let down=CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:true),let up=CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:false),let focus=self.focused(),CFEqual(focus,e),let now=self.range(e),now.location==target.location,now.length==target.length else{return self.fail("Операция отменена")}
- board.clearContents()
- guard board.setString(result,forType:.string) else{board.writeObjects(saved);restore();return self.fail("Ошибка буфера")}
- let token=board.changeCount
- self.busy=true
- var pid:pid_t=0
- AXUIElementGetPid(e,&pid)
- for key in [down,up] {key.flags = .maskCommand;key.postToPid(pid)}
- if old.length==0 && k=="layout" {let core=withoutSpaces(result);marker=(e,Boundary(core,target.location+core.utf16.count))}
- self.status="Вставка отправлена"
- var switched=false
- if k=="layout",let english=englishTarget(s) {
- DispatchQueue.main.asyncAfter(deadline:.now()+0.065){
- guard let focus=self.focused(),CFEqual(focus,e) else{return}
- if let value,let after=readAX(e,"AXValue") as? String,after==value {return}
- self.switchSource(english);switched=true
+ let end = target.location + result.utf16.count
+ if sameField(), let pos = range(e) {
+  let caretAtEnd = pos.location == end && pos.length == 0
+  let resultSelected = pos.location == target.location && pos.length == result.utf16.count
+  if old.length > 0 && caretAtEnd {
+   _ = selectRange(e, CFRange(location: target.location, length: result.utf16.count))
+  } else if old.length == 0 && k == "layout" {
+   if caretAtEnd || (resultSelected && selectRange(e, CFRange(location: end, length: 0))) {
+    let core = withoutSpaces(result)
+    marker = (e, Boundary(core, target.location + core.utf16.count))
+   }
+  }
  }
- }
- DispatchQueue.main.asyncAfter(deadline:.now()+0.35){
- if board.changeCount==token {board.clearContents();if !saved.isEmpty {board.writeObjects(saved)}}
- self.busy=false
- if let focus=self.focused(),CFEqual(focus,e),let after=readAX(e,"AXValue") as? String,let value {
- if after==value {self.marker=nil;if self.range(e)?.length==target.length {restore()};return self.fail("Редактор не принял вставку")}
- guard target.location+target.length<=value.utf16.count else{return}
- let expected=(value as NSString).replacingCharacters(in:NSRange(location:target.location,length:target.length),with:result)
- if !switched,after==expected,k=="layout",let english=englishTarget(s) {self.switchSource(english)}
- if after==expected,let pos=self.range(e),pos.length==0,pos.location==target.location+result.utf16.count {
- self.status=k=="layout" ? "Текст исправлен":"Регистр изменён"
- if old.length>0 {_=selectRange(e,CFRange(location:target.location,length:result.utf16.count))}
- }
- }
- self.menu()
+ if k == "layout", let english = englishTarget(s), sameField() {
+  switchSource(english)
+ } else {
+  status = k == "layout" ? "Текст исправлен" : "Регистр изменён"
+  menu()
  }
  }
  func cancel(){recording="";registerEscape();for (k,b) in buttons {b.title=prefs.string(forKey:k)!}}
@@ -471,6 +525,8 @@ class Controller:NSObject,NSApplicationDelegate {
 }
 let control=Controller()
 if CommandLine.arguments.contains("--keys"){
+ // Ignore remapped shortcuts without changing persistent user defaults.
+ prefs.setVolatileDomain(["layout":"⌃Esc","source":"⇧⌘","case":"⌃⇧Esc"],forName:UserDefaults.argumentDomain)
  func key(_ t:CGEventType,_ code:CGKeyCode,_ flags:CGEventFlags)->Bool{
  let e=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:true)!
  e.flags=flags
