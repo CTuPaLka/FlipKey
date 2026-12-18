@@ -1,0 +1,9 @@
+.DS_Store
+*.app/
+.build/
+.stage.*/
+*.dSYM/
+*.p12
+*.pem
+*.key
+.env*
