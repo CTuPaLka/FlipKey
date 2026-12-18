@@ -64,6 +64,19 @@ func testReplacement() {
 
 if CommandLine.arguments.contains("--test") {
   testReplacement()
+  var checks = 0
+  let delayed = await waitForEditor {
+    checks += 1
+    return checks == 4 ? .ready : .pending
+  }
+  precondition(delayed && checks == 4)
+  let moved = await waitForEditor {
+    checks += 1
+    return .changed
+  }
+  precondition(!moved && checks == 5)
+  let expired = await waitForEditor { .pending }
+  precondition(!expired)
   let full = NSRange(location: 0, length: 6)
   precondition(
     WriteRoute.choose(selectedWritable: true, valueWritable: true, target: full, length: 6)

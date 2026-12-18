@@ -1,6 +1,27 @@
 import Carbon
 import Cocoa
 
+enum EditorUpdate { case ready, pending, changed }
+
+// AX requests can finish before an editor refreshes its accessibility tree.
+// Poll only for the old -> expected transition, never resend an edit.
+func waitForEditor(
+  isolation: isolated (any Actor)? = #isolation,
+  inspect: () -> EditorUpdate
+) async -> Bool {
+  let deadline = ContinuousClock.now + .milliseconds(320)
+  while !Task.isCancelled {
+    switch inspect() {
+    case .ready: return !Task.isCancelled
+    case .changed: return false
+    case .pending:
+      guard ContinuousClock.now < deadline else { return false }
+      do { try await Task.sleep(for: .milliseconds(15)) } catch { return false }
+    }
+  }
+  return false
+}
+
 enum WriteRoute: Equatable {
   case selection, entireField
 
@@ -225,11 +246,25 @@ actor Editor {
       selectRange(e, CFRange(location: r.location, length: r.length))
     }
     guard !Task.isCancelled, same(old, value), !Task.isCancelled else { return cancelled }
-    var expected: String?
+    let expected = value.replacingCharacters(in: part, with: result)
     if old.length == 0 && route == .selection {
       guard !Task.isCancelled, select(target) else { return EditResult("Слово не выделено") }
+      let selected = await waitForEditor {
+        guard let current = self.currentText(q.pid), current.utf16.elementsEqual(value.utf16),
+          let field = self.commandField, let pos = self.range(field)
+        else { return .changed }
+        if pos == old { return .pending }
+        guard pos == target else { return .changed }
+        return self.selectionMatches(q.pid, target, value, s) ? .ready : .pending
+      }
+      guard selected else {
+        if generation == q.generation, same(target, value), old.length == 0 { _ = select(old) }
+        return EditResult("Редактор не подтвердил выделение")
+      }
     }
-    let outcome = replaceOnce(
+    var submitted = false
+    var observed: String?
+    var outcome = replaceOnce(
       value: value, target: CFRange(location: target.location, length: target.length), original: s,
       result: result,
       stillSelected: {
@@ -237,29 +272,55 @@ actor Editor {
         guard let field = commandField, let current = currentText(q.pid) else { return false }
         return current.utf16.elementsEqual(value.utf16) && range(field) == old && !Task.isCancelled
       },
-      write: { writeSelection($0, route: route) },
+      write: {
+        submitted = writeSelection($0, route: route)
+        return submitted
+      },
       readBack: {
-        expected = currentText(q.pid)
-        return expected
+        observed = currentText(q.pid)
+        return observed
       })
-    previous = nil
-    guard outcome == .confirmed, let expected else {
-      if route == .selection && old.length == 0 && same(target, value) { _ = select(old) }
+    if submitted, outcome == .unconfirmed, observed?.utf16.elementsEqual(value.utf16) == true {
+      let confirmed = await waitForEditor {
+        guard let now = self.currentText(q.pid) else { return .changed }
+        if now.utf16.elementsEqual(expected.utf16) { return .ready }
+        return now.utf16.elementsEqual(value.utf16) ? .pending : .changed
+      }
+      if confirmed { outcome = .confirmed }
+    }
+    if generation == q.generation { previous = nil }
+    guard outcome == .confirmed else {
+      if generation == q.generation && route == .selection && old.length == 0 && same(target, value)
+      {
+        _ = select(old)
+      }
       return outcome == .cancelled
         ? cancelled : EditResult("Проверьте текст — замена не подтверждена")
     }
     let changed = NSRange(location: target.location, length: result.utf16.count)
     let caret = NSRange(location: changed.upperBound, length: 0)
     let desired = old.length == 0 ? caret : changed
-    guard !Task.isCancelled, sameField(), let position = range(e),
-      position == caret || position == changed
-    else { return EditResult("Текст изменён, курсор перемещён", success: true) }
+    let language = q.layout ? englishTarget(s) : nil
+    guard !Task.isCancelled, sameField(), let position = range(e) else { return cancelled }
+    guard position == caret || position == changed else {
+      return EditResult("Текст изменён, курсор перемещён", language, success: true)
+    }
     if position != desired {
       guard same(position, expected), !Task.isCancelled, select(desired) else {
-        return EditResult("Текст изменён, проверьте выделение", success: true)
+        return EditResult("Текст изменён, проверьте выделение", language, success: true)
       }
     }
-    guard !Task.isCancelled, same(desired, expected) else { return cancelled }
+    let positioned = await waitForEditor {
+      guard let current = self.currentText(q.pid), current.utf16.elementsEqual(expected.utf16),
+        let field = self.commandField, let pos = self.range(field)
+      else { return .changed }
+      if pos == desired { return .ready }
+      return pos == position ? .pending : .changed
+    }
+    guard positioned else {
+      guard !Task.isCancelled, sameField() else { return cancelled }
+      return EditResult("Текст изменён, проверьте выделение", language, success: true)
+    }
     if q.layout {
       let core = withoutSpaces(result)
       let marker = old.length == 0 ? Boundary(core, target.location + core.utf16.count) : nil
