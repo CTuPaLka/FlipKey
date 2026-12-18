@@ -91,6 +91,13 @@ actor Editor {
     else { return nil }
     return NSRange(location: r.location, length: r.length)
   }
+  // Keep AX handles actor-isolated even in synchronous verification callbacks.
+  private func writeSelection(_ text: String) -> Bool {
+    guard !Task.isCancelled, let field = commandField else { return false }
+    return AXUIElementSetAttributeValue(
+      field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+  }
+
   func run(_ q: EditRequest, repeatCommand: Bool) async -> EditResult {
     let cancelled = EditResult("Операция отменена")
     guard !Task.isCancelled, q.generation >= generation else { return cancelled }
@@ -101,9 +108,8 @@ actor Editor {
     }
     if repeatCommand {
       guard let commandField, CFEqual(commandField, e) else { return cancelled }
-    } else {
-      commandField = e
     }
+    commandField = e
     if old.length == 0 && (!q.word || old.location == 0) { return EditResult("Нет выделения") }
     var writable = DarwinBoolean(false)
     guard
@@ -173,11 +179,7 @@ actor Editor {
         return selected.utf16.elementsEqual(s.utf16) && sameField() && range(e) == target
           && !Task.isCancelled
       },
-      write: { replacement in
-        guard !Task.isCancelled else { return false }
-        return AXUIElementSetAttributeValue(
-          e, kAXSelectedTextAttribute as CFString, replacement as CFString) == .success
-      },
+      write: { writeSelection($0) },
       readBack: {
         expected = sameField() ? readAX(e, kAXValueAttribute) as? String : nil
         return expected
