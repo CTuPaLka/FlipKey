@@ -45,6 +45,11 @@ test("🙂 Ghbdtn!", "Ghbdtn", "Привет", "🙂 Привет!")
 test("a Ghbdtn\nvbh b", "Ghbdtn\nvbh", "Привет\nмир", "a Привет\nмир b")
 test("abc ghbdtn  ", "ghbdtn  ", "привет  ", "abc привет  ")
 test("aßb", "ß", "SS", "aSSb")
+let entire = NSTextView(frame: NSRect(x:0,y:0,width:320,height:100))
+entire.string = "Ghbdtn"
+precondition(entire.accessibilityIsAttributeSettable(.value))
+entire.accessibilitySetValue("Привет", forAttribute:.value)
+precondition(entire.string == "Привет")
 let secure = NSSecureTextField(frame: .zero)
 // In-process AppKit may expose the secure subrole on the cell, not the view.
 // Never read the contents to decide whether this is a protected field.

@@ -10,9 +10,12 @@ extension Controller: NSWindowDelegate {
 
   func menu() {
     let available = shortcutsAvailable
-    let state = paused ? "Пауза" : available ? status : "Клавиши недоступны"
+    let state =
+      paused
+      ? "Пауза" : secureInput ? "Защищённый ввод macOS" : available ? status : "Клавиши недоступны"
     let symbol =
-      paused ? "pause.circle" : available ? "character.bubble" : "exclamationmark.triangle"
+      paused
+      ? "pause.circle" : available && !secureInput ? "character.bubble" : "exclamationmark.triangle"
     let title = "FlipKey · " + state
     let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
     icon?.isTemplate = true
@@ -27,6 +30,11 @@ extension Controller: NSWindowDelegate {
       m.addItem(withTitle: label, action: action, keyEquivalent: key).target = self
     }
     add(title)
+    if secureInput {
+      add("Выйдите из поля пароля. Повторная проверка автоматическая.")
+    }
+    add("Получено команд исправления: " + String(received))
+    add("Проверить состояние", #selector(refreshState))
     if !available && !paused { add("Проверить доступ…", #selector(settings)) }
     m.addItem(.separator())
     for k in actions {
@@ -40,6 +48,10 @@ extension Controller: NSWindowDelegate {
     if window?.isVisible == true { refreshShortcutButtons() }
   }
 
+  @objc func refreshState() {
+    connect()
+    menu()
+  }
   func shortcutFeedback(_ message: String) {
     recordingErrorLabel?.stringValue = message
     status = message

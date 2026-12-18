@@ -1,6 +1,20 @@
 import Carbon
 import Cocoa
 
+enum WriteRoute: Equatable {
+  case selection, entireField
+
+  static func choose(selectedWritable: Bool, valueWritable: Bool, target: NSRange, length: Int)
+    -> Self?
+  {
+    if selectedWritable { return .selection }
+    guard valueWritable, length > 0, target == NSRange(location: 0, length: length) else {
+      return nil
+    }
+    return .entireField
+  }
+}
+
 struct EditRequest: Sendable {
   let pid: pid_t
   let layout: Bool
@@ -91,11 +105,34 @@ actor Editor {
     else { return nil }
     return NSRange(location: r.location, length: r.length)
   }
+  private func writable(_ e: AXUIElement, _ key: String) -> Bool {
+    var allowed = DarwinBoolean(false)
+    return AXUIElementIsAttributeSettable(e, key as CFString, &allowed) == .success
+      && allowed.boolValue
+  }
+  private func string(_ e: AXUIElement, range: NSRange) -> String? {
+    var span = CFRange(location: range.location, length: range.length)
+    var v: CFTypeRef?
+    guard let parameter = AXValueCreate(.cfRange, &span),
+      AXUIElementCopyParameterizedAttributeValue(
+        e, kAXStringForRangeParameterizedAttribute as CFString, parameter, &v) == .success,
+      let text = v as? String, text.utf16.count == range.length
+    else { return nil }
+    return text
+  }
+  private func fieldText(_ e: AXUIElement) -> String? {
+    if let value = readAX(e, kAXValueAttribute) as? String { return value }
+    guard let length = readAX(e, kAXNumberOfCharactersAttribute) as? Int,
+      (1...1_000_000).contains(length)
+    else { return nil }
+    return string(e, range: NSRange(location: 0, length: length))
+  }
+
   private func currentText(_ pid: pid_t) -> String? {
     guard let field = commandField, let current = focused(pid),
       CFEqual(field, current), permitted(field)
     else { return nil }
-    return readAX(field, kAXValueAttribute) as? String
+    return fieldText(field)
   }
 
   private func selectionMatches(
@@ -103,7 +140,8 @@ actor Editor {
   ) -> Bool {
     guard !Task.isCancelled, let field = commandField, let text = currentText(pid),
       text.utf16.elementsEqual(value.utf16),
-      let selected = readAX(field, kAXSelectedTextAttribute) as? String,
+      let selected = (readAX(field, kAXSelectedTextAttribute) as? String)
+        ?? string(field, range: target),
       selected.utf16.elementsEqual(original.utf16),
       range(field) == target, let current = focused(pid), CFEqual(field, current)
     else { return false }
@@ -111,10 +149,13 @@ actor Editor {
   }
 
   // Keep AX handles actor-isolated even in synchronous verification callbacks.
-  private func writeSelection(_ text: String) -> Bool {
-    guard !Task.isCancelled, let field = commandField else { return false }
+  private func writeSelection(_ text: String, route: WriteRoute) -> Bool {
+    guard !Task.isCancelled, !IsSecureEventInputEnabled(), let field = commandField else {
+      return false
+    }
     return AXUIElementSetAttributeValue(
-      field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+      field, (route == .selection ? kAXSelectedTextAttribute : kAXValueAttribute) as CFString,
+      text as CFString) == .success
   }
 
   func run(_ q: EditRequest, repeatCommand: Bool) async -> EditResult {
@@ -122,20 +163,16 @@ actor Editor {
     guard !Task.isCancelled, q.generation >= generation else { return cancelled }
     if q.generation != generation { forget(q.generation) }
     AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.18)
-    guard let e = focused(q.pid), permitted(e), let old = range(e) else {
-      return EditResult("Поле не поддерживается")
-    }
+    guard !IsSecureEventInputEnabled() else { return EditResult("Защищённый ввод macOS") }
+    guard let e = focused(q.pid) else { return EditResult("Не найдено активное поле") }
+    guard permitted(e) else { return EditResult("Поле защищено или имеет неподдерживаемую роль") }
+    guard let old = range(e) else { return EditResult("Редактор не показывает позицию курсора") }
     if repeatCommand {
       guard let commandField, CFEqual(commandField, e) else { return cancelled }
     }
     commandField = e
     if old.length == 0 && (!q.word || old.location == 0) { return EditResult("Нет выделения") }
-    var writable = DarwinBoolean(false)
-    guard
-      AXUIElementIsAttributeSettable(e, kAXSelectedTextAttribute as CFString, &writable)
-        == .success, writable.boolValue
-    else { return EditResult("Редактор не разрешает замену через Accessibility") }
-    guard let value = readAX(e, kAXValueAttribute) as? String, old.upperBound <= value.utf16.count,
+    guard let value = fieldText(e), old.upperBound <= value.utf16.count,
       let span = Range(old, in: value)
     else { return EditResult("Нельзя проверить текст поля") }
     let prior = previous.flatMap { CFEqual(e, $0.0) && q.layout ? $0.1 : nil }
@@ -157,6 +194,12 @@ actor Editor {
     guard let part = Range(target, in: value), String.Index(part.lowerBound, within: value) != nil,
       String.Index(part.upperBound, within: value) != nil
     else { return cancelled }
+    let direct = writable(e, kAXSelectedTextAttribute)
+    guard
+      let route = WriteRoute.choose(
+        selectedWritable: direct, valueWritable: !direct && writable(e, kAXValueAttribute),
+        target: target, length: value.utf16.count)
+    else { return EditResult("Недоступна частичная замена. Выделите весь текст") }
     let s = String(value[part])
     if old.length == 0 && q.protect && undo == nil && needsExplicitSelection(s) {
       return EditResult("Выделите фрагмент кода вручную")
@@ -175,7 +218,7 @@ actor Editor {
       return true
     }
     func same(_ r: NSRange, _ text: String) -> Bool {
-      guard sameField(), let v = readAX(e, kAXValueAttribute) as? String,
+      guard sameField(), let v = fieldText(e),
         v.utf16.elementsEqual(text.utf16)
       else { return false }
       return range(e) == r
@@ -185,21 +228,25 @@ actor Editor {
     }
     guard !Task.isCancelled, same(old, value), !Task.isCancelled else { return cancelled }
     var expected: String?
-    if old.length == 0 {
+    if old.length == 0 && route == .selection {
       guard !Task.isCancelled, select(target) else { return EditResult("Слово не выделено") }
     }
     let outcome = replaceOnce(
       value: value, target: CFRange(location: target.location, length: target.length), original: s,
       result: result,
-      stillSelected: { selectionMatches(q.pid, target, value, s) },
-      write: { writeSelection($0) },
+      stillSelected: {
+        if route == .selection { return selectionMatches(q.pid, target, value, s) }
+        guard let field = commandField, let current = currentText(q.pid) else { return false }
+        return current.utf16.elementsEqual(value.utf16) && range(field) == old && !Task.isCancelled
+      },
+      write: { writeSelection($0, route: route) },
       readBack: {
         expected = currentText(q.pid)
         return expected
       })
     previous = nil
     guard outcome == .confirmed, let expected else {
-      if old.length == 0 && same(target, value) { _ = select(old) }
+      if route == .selection && old.length == 0 && same(target, value) { _ = select(old) }
       return outcome == .cancelled
         ? cancelled : EditResult("Проверьте текст — замена не подтверждена")
     }

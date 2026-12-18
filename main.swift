@@ -64,6 +64,18 @@ func testReplacement() {
 
 if CommandLine.arguments.contains("--test") {
   testReplacement()
+  let full = NSRange(location: 0, length: 6)
+  precondition(
+    WriteRoute.choose(selectedWritable: true, valueWritable: true, target: full, length: 6)
+      == .selection)
+  precondition(
+    WriteRoute.choose(selectedWritable: false, valueWritable: true, target: full, length: 6)
+      == .entireField)
+  precondition(
+    WriteRoute.choose(selectedWritable: false, valueWritable: true, target: full, length: 7) == nil)
+  precondition(
+    WriteRoute.choose(selectedWritable: false, valueWritable: false, target: full, length: 6) == nil
+  )
   let previous = LastEdit(
     location: 3, length: 2, document: "🙂 юю".hashValue, original: "..", boundary: nil)
   precondition(previous.matches("🙂 юю", NSRange(location: 5, length: 0)))
@@ -187,6 +199,8 @@ final class Controller: NSObject, NSApplicationDelegate {
   var queued: String?
   var generation: UInt64 = 0
   var busy: Bool { active != nil }
+  var secureInput = IsSecureEventInputEnabled()
+  var received = 0
   var busyAction = ""
   var busyPID: pid_t?
   var suspendedBySystem = false
@@ -248,10 +262,10 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
     connect()
     menu()
-    timer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
+    timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.connect() }
     }
-    timer?.tolerance = 2
+    timer?.tolerance = 1
     if CommandLine.arguments.contains("--health") {
       let health =
         "Accessibility=\(AXIsProcessTrusted()) tap=\(tap.map {CGEvent.tapIsEnabled(tap:$0)} ?? false) backup=\(hot != nil)\n"
@@ -279,6 +293,13 @@ final class Controller: NSObject, NSApplicationDelegate {
     registerEscape()
   }
   func connect() {
+    let secure = IsSecureEventInputEnabled()
+    if secureInput != secure {
+      secureInput = secure
+      clearKeys()
+      status = "Готово"
+      menu()
+    }
     guard !suspendedBySystem else { return }
     guard AXIsProcessTrusted() else {
       if tap != nil {
@@ -412,6 +433,10 @@ final class Controller: NSObject, NSApplicationDelegate {
   }
   func submit(_ action: String, repeatCommand: Bool = false) {
     guard !paused, recording.isEmpty else { return }
+    if !repeatCommand && action == "layout" {
+      received += 1
+      if item != nil { Task { self.menu() } }
+    }
     if action == "source" { reset() }
     if busy {
       if action == busyAction && queued == nil {
@@ -435,6 +460,11 @@ final class Controller: NSObject, NSApplicationDelegate {
       }
       if action == "source" {
         switchSource()
+        return
+      }
+      if IsSecureEventInputEnabled() {
+        secureInput = true
+        menu()
         return
       }
       guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else {
@@ -515,6 +545,7 @@ if CommandLine.arguments.contains("--keys") {
   control.clearKeys()
   control.paused = true
   precondition(!key(.keyDown, 53, .maskControl) && !control.busy)
+  precondition(control.received == 4)
   print("Hotkeys, pause, timeout and queue OK")
   exit(0)
 }
