@@ -7,3 +7,7 @@
 *.pem
 *.key
 .env*
+.swiftpm/
+*.cer
+*.pfx
+*.mobileprovision
