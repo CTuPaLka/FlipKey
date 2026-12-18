@@ -86,8 +86,30 @@ enum WriteRoute: Equatable {
   }
 }
 
+enum EditorProfile: Sendable {
+  case standard, codex, lolka
+  init(_ id: String) {
+    switch id {
+    case "com.openai.codex": self = .codex
+    case "app.lolka.desktop.qt": self = .lolka
+    default: self = .standard
+    }
+  }
+  func route(
+    result: String, target: NSRange, length: Int, selectedWritable: Bool, valueWritable: Bool
+  ) -> WriteRoute? {
+    let full = target == NSRange(location: 0, length: length)
+    if self == .codex || (self == .lolka && !full), WordInput.accepts(result) {
+      return .wordInput
+    }
+    return WriteRoute.choose(
+      selectedWritable: selectedWritable, valueWritable: valueWritable, target: target,
+      length: length)
+  }
+}
+
 struct EditRequest: Sendable {
-  let codex: Bool
+  let profile: EditorProfile
   let pid: pid_t
   let layout: Bool
   let word: Bool
@@ -253,7 +275,7 @@ actor Editor {
   // A Chromium re-render can collapse the selection after the source changes.
   // Re-check once, only while this same command still owns the field.
   func settleCaret(_ q: EditRequest) async {
-    guard q.codex, q.layout, !Task.isCancelled, let (field, edit) = previous,
+    guard q.profile != .standard, q.layout, !Task.isCancelled, let (field, edit) = previous,
       edit.boundary != nil, let commandField, CFEqual(field, commandField)
     else { return }
     do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
@@ -310,11 +332,9 @@ actor Editor {
     guard result != s else { return EditResult("Нет изменений") }
     let direct = writable(e, kAXSelectedTextAttribute)
     guard
-      let route = q.codex && WordInput.accepts(result)
-        ? WriteRoute.wordInput
-        : WriteRoute.choose(
-          selectedWritable: direct, valueWritable: !direct && writable(e, kAXValueAttribute),
-          target: target, length: value.utf16.count)
+      let route = q.profile.route(
+        result: result, target: target, length: value.utf16.count,
+        selectedWritable: direct, valueWritable: !direct && writable(e, kAXValueAttribute))
     else { return EditResult("Недоступна частичная замена. Выделите весь текст") }
     for _ in 0..<80 {
       if CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty { break }
@@ -366,7 +386,7 @@ actor Editor {
           _ = select(old)
         }
         return EditResult(
-          nativeWord ? "Codex не подтвердил границы слова" : "Редактор не подтвердил выделение")
+          nativeWord ? "Редактор не подтвердил границы слова" : "Редактор не подтвердил выделение")
       }
     }
     var submitted = false
@@ -407,7 +427,7 @@ actor Editor {
       if observed?.utf16.elementsEqual(value.utf16) == true {
         return EditResult(
           route == .wordInput
-            ? "Codex не подтвердил ввод слова" : "Редактор не подтвердил запись AX")
+            ? "Редактор не подтвердил ввод слова" : "Редактор не подтвердил запись AX")
       }
       return EditResult("Проверьте текст — ответ редактора отличается")
     }

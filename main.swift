@@ -64,12 +64,39 @@ func testReplacement() {
 
 if CommandLine.arguments.contains("--test") {
   testReplacement()
+  let lolka = EditorProfile("app.lolka.desktop.qt")
+  precondition(lolka == .lolka)
   let sample = "qwewqe ewr qwewq"
+  for field in ["qwewqe", sample] {
+    let fullRange = NSRange(location: 0, length: field.utf16.count)
+    precondition(
+      lolka.route(
+        result: flip(field), target: fullRange, length: field.utf16.count, selectedWritable: false,
+        valueWritable: true) == .entireField)
+    precondition(
+      lolka.route(
+        result: flip(field), target: fullRange, length: field.utf16.count, selectedWritable: true,
+        valueWritable: true) == .selection)
+  }
   for (offset, size, converted) in [(7, 3, "уцк"), (11, 5, "йцуцй")] {
     let left = (sample as NSString).substring(to: offset + size)
     let target = correctionRange(left, offset + size, Boundary("qwewqe", 6))!
     precondition(target == NSRange(location: offset, length: size))
     precondition(WordInput.followsSpace(sample, target: target))
+    for direct in [false, true] {
+      precondition(
+        lolka.route(
+          result: converted, target: target, length: left.utf16.count, selectedWritable: direct,
+          valueWritable: true) == .wordInput)
+    }
+    precondition(
+      EditorProfile("example.editor").route(
+        result: converted, target: target, length: left.utf16.count, selectedWritable: false,
+        valueWritable: true) == nil)
+    precondition(
+      lolka.route(
+        result: "a\nb", target: target, length: left.utf16.count, selectedWritable: false,
+        valueWritable: true) == nil)
     precondition(flip((sample as NSString).substring(with: target)) == converted)
   }
   precondition(!WordInput.followsSpace(sample, target: NSRange(location: 0, length: 6)))
@@ -549,7 +576,7 @@ final class Controller: NSObject, NSApplicationDelegate {
           "com.sublimetext.4",
         ].contains(id) || id.hasPrefix("com.jetbrains.")
       let q = EditRequest(
-        codex: id == "com.openai.codex",
+        profile: EditorProfile(id),
         pid: pid, layout: action == "layout", word: prefs.bool(forKey: "word"),
         protect: code && prefs.bool(forKey: "protectCode"),
         remember: prefs.bool(forKey: "rememberOriginal"), mode: prefs.integer(forKey: "mode"),
@@ -569,7 +596,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         status = output.message
         menu()
       }
-      if queued == nil && q.codex && q.layout {
+      if queued == nil && q.profile != .standard && q.layout {
         caretCheck = Task { [editor] in await editor.settleCaret(q) }
       }
       if let next = queued {

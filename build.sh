@@ -7,8 +7,8 @@ die() { echo "$*" >&2; exit 1; }
 [[ $# -le 1 ]] || die 'Usage: ./build.sh [--check]'
 mode=${1:---install}
 [[ "$mode" == --install || "$mode" == --check ]] || die 'Usage: ./build.sh [--check]'
-version=${FLIPKEY_VERSION:-1.0.6}
-build=${FLIPKEY_BUILD:-19}
+version=${FLIPKEY_VERSION:-1.0.7}
+build=${FLIPKEY_BUILD:-20}
 [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ && "$build" =~ ^[1-9][0-9]*$ ]] || die 'Invalid version or build number'
 
 bundle_id=local.flipkey.FlipKey
