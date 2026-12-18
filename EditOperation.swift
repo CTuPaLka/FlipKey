@@ -43,10 +43,11 @@ extension Editor {
     let result = undo ?? (q.layout ? flip(s) : change(s, q.mode))
     guard result != s else { return EditResult("Нет изменений") }
     let direct = writable(e, kAXSelectedTextAttribute)
+    let canWriteValue = direct ? false : writable(e, kAXValueAttribute)
     guard
       let route = WriteRoute.route(
         result: result, target: target, length: value.utf16.count,
-        selectedWritable: direct, valueWritable: !direct && writable(e, kAXValueAttribute))
+        selectedWritable: direct, valueWritable: canWriteValue)
     else { return EditResult("Недоступна частичная замена. Выделите весь текст") }
     for _ in 0..<80 {
       if CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty { break }
