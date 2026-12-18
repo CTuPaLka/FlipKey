@@ -110,7 +110,8 @@ extension Editor {
       stillSelected: {
         if route != .entireField { return selectionMatches(q.pid, target, value, s) }
         guard let field = commandField, let current = currentText(q.pid) else { return false }
-        return current.utf16.elementsEqual(value.utf16) && range(field) == old && !Task.isCancelled
+        guard current.utf16.elementsEqual(value.utf16), range(field) == old else { return false }
+        return !Task.isCancelled
       },
       write: {
         submitted = writeSelection($0, route: route, pid: q.pid, target: target)
@@ -130,8 +131,7 @@ extension Editor {
     }
     if generation == q.generation { previous = nil }
     guard outcome == .confirmed else {
-      if generation == q.generation && route != .entireField && old.length == 0
-        && same(target, value)
+      if generation == q.generation, route != .entireField, old.length == 0, same(target, value)
       {
         _ = select(old)
       }

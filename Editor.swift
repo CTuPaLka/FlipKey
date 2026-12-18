@@ -100,10 +100,11 @@ actor Editor {
     _ pid: pid_t, _ target: NSRange, _ value: String, _ original: String
   ) -> Bool {
     guard !Task.isCancelled, let field = commandField, let text = currentText(pid),
-      text.utf16.elementsEqual(value.utf16),
-      let selected = (readAX(field, kAXSelectedTextAttribute) as? String)
-        ?? string(field, range: target),
-      selected.utf16.elementsEqual(original.utf16),
+      text.utf16.elementsEqual(value.utf16)
+    else { return false }
+    var selected = readAX(field, kAXSelectedTextAttribute) as? String
+    if selected == nil { selected = string(field, range: target) }
+    guard let selected, selected.utf16.elementsEqual(original.utf16),
       range(field) == target, let current = focused(pid), CFEqual(field, current)
     else { return false }
     return !Task.isCancelled
