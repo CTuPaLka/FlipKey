@@ -27,10 +27,10 @@ func waitForEditor(
 enum WordInput {
   static let marker: Int64 = 0x464C_4950_574F_5244
   static func accepts(_ text: String) -> Bool {
-    (1...20).contains(text.utf16.count)
+    !text.isEmpty
       && text.allSatisfy {
         forward[$0] != nil || backward[$0] != nil || $0.isNumber || $0 == " " || $0 == "\u{00a0}"
-          || $0 == "_"
+          || ($0.isASCII && ($0.isPunctuation || $0.isSymbol))
       }
   }
   // For a whole word after whitespace, let the editor resolve its own offset.
@@ -68,6 +68,12 @@ enum WordInput {
       event.setIntegerValueField(.eventSourceUserData, value: marker)
       event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
     }
+    // Reject truncation before touching the selection. Never split an edit.
+    var payload = [UniChar](repeating: 0, count: units.count)
+    var count = 0
+    down.keyboardGetUnicodeString(
+      maxStringLength: units.count, actualStringLength: &count, unicodeString: &payload)
+    guard count == units.count, payload == units else { return nil }
     return (down, up)
   }
 }
@@ -84,22 +90,13 @@ enum WriteRoute: Equatable {
     }
     return .entireField
   }
-}
 
-enum EditorProfile: Sendable {
-  case standard, codex, lolka
-  init(_ id: String) {
-    switch id {
-    case "com.openai.codex": self = .codex
-    case "app.lolka.desktop.qt": self = .lolka
-    default: self = .standard
-    }
-  }
-  func route(
+  static func route(
     result: String, target: NSRange, length: Int, selectedWritable: Bool, valueWritable: Bool
   ) -> WriteRoute? {
     let full = target == NSRange(location: 0, length: length)
-    if self == .codex || (self == .lolka && !full), WordInput.accepts(result) {
+    if full && !selectedWritable && valueWritable { return .entireField }
+    if WordInput.accepts(result) {
       return .wordInput
     }
     return WriteRoute.choose(
@@ -109,7 +106,6 @@ enum EditorProfile: Sendable {
 }
 
 struct EditRequest: Sendable {
-  let profile: EditorProfile
   let pid: pid_t
   let layout: Bool
   let word: Bool
@@ -275,7 +271,7 @@ actor Editor {
   // A Chromium re-render can collapse the selection after the source changes.
   // Re-check once, only while this same command still owns the field.
   func settleCaret(_ q: EditRequest) async {
-    guard q.profile != .standard, q.layout, !Task.isCancelled, let (field, edit) = previous,
+    guard q.layout, !Task.isCancelled, let (field, edit) = previous,
       edit.boundary != nil, let commandField, CFEqual(field, commandField)
     else { return }
     do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
@@ -332,7 +328,7 @@ actor Editor {
     guard result != s else { return EditResult("Нет изменений") }
     let direct = writable(e, kAXSelectedTextAttribute)
     guard
-      let route = q.profile.route(
+      let route = WriteRoute.route(
         result: result, target: target, length: value.utf16.count,
         selectedWritable: direct, valueWritable: !direct && writable(e, kAXValueAttribute))
     else { return EditResult("Недоступна частичная замена. Выделите весь текст") }

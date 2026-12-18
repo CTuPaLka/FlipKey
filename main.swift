@@ -64,19 +64,28 @@ func testReplacement() {
 
 if CommandLine.arguments.contains("--test") {
   testReplacement()
-  let lolka = EditorProfile("app.lolka.desktop.qt")
-  precondition(lolka == .lolka)
+  let phrase = "'nj kbim lkz 'njuj ghbkj;tybz&"
+  let line = flip(phrase)
+  precondition(line == "это лишь для этого приложения?")
+  precondition(flip("A&B") == "Ф&И")
+  for offset in [0, 5] {
+    precondition(
+      WriteRoute.route(
+        result: line, target: NSRange(location: offset, length: phrase.utf16.count),
+        length: offset + phrase.utf16.count, selectedWritable: true, valueWritable: false)
+        == .wordInput)
+  }
   let sample = "qwewqe ewr qwewq"
   for field in ["qwewqe", sample] {
     let fullRange = NSRange(location: 0, length: field.utf16.count)
     precondition(
-      lolka.route(
+      WriteRoute.route(
         result: flip(field), target: fullRange, length: field.utf16.count, selectedWritable: false,
         valueWritable: true) == .entireField)
     precondition(
-      lolka.route(
+      WriteRoute.route(
         result: flip(field), target: fullRange, length: field.utf16.count, selectedWritable: true,
-        valueWritable: true) == .selection)
+        valueWritable: true) == .wordInput)
   }
   for (offset, size, converted) in [(7, 3, "уцк"), (11, 5, "йцуцй")] {
     let left = (sample as NSString).substring(to: offset + size)
@@ -85,16 +94,12 @@ if CommandLine.arguments.contains("--test") {
     precondition(WordInput.followsSpace(sample, target: target))
     for direct in [false, true] {
       precondition(
-        lolka.route(
+        WriteRoute.route(
           result: converted, target: target, length: left.utf16.count, selectedWritable: direct,
           valueWritable: true) == .wordInput)
     }
     precondition(
-      EditorProfile("example.editor").route(
-        result: converted, target: target, length: left.utf16.count, selectedWritable: false,
-        valueWritable: true) == nil)
-    precondition(
-      lolka.route(
+      WriteRoute.route(
         result: "a\nb", target: target, length: left.utf16.count, selectedWritable: false,
         valueWritable: true) == nil)
     precondition(flip((sample as NSString).substring(with: target)) == converted)
@@ -134,14 +139,14 @@ if CommandLine.arguments.contains("--test") {
   }
   precondition(flip("йцуйцу") == "qweqwe")
   precondition(WordInput.events("abc\n") == nil && WordInput.events("x\t") == nil)
-  precondition(WordInput.events(String(repeating: "a", count: 21)) == nil)
-  for text in ["qweqwe", "Привет", "йцуйцу "] {
+  precondition(WordInput.events(String(repeating: "a", count: 21)) != nil)
+  for text in ["qweqwe", "Привет", "йцуйцу ", line, phrase, String(repeating: line, count: 30)] {
     let (down, up) = WordInput.events(text)!
     precondition(down.type == .keyDown && up.type == .keyUp && down.flags.isEmpty)
-    var buf = [UniChar](repeating: 0, count: 20)
+    var buf = [UniChar](repeating: 0, count: text.utf16.count)
     var count = 0
     down.keyboardGetUnicodeString(
-      maxStringLength: 20, actualStringLength: &count, unicodeString: &buf)
+      maxStringLength: text.utf16.count, actualStringLength: &count, unicodeString: &buf)
     precondition(String(utf16CodeUnits: buf, count: count) == text)
   }
   var checks = 0
@@ -576,7 +581,6 @@ final class Controller: NSObject, NSApplicationDelegate {
           "com.sublimetext.4",
         ].contains(id) || id.hasPrefix("com.jetbrains.")
       let q = EditRequest(
-        profile: EditorProfile(id),
         pid: pid, layout: action == "layout", word: prefs.bool(forKey: "word"),
         protect: code && prefs.bool(forKey: "protectCode"),
         remember: prefs.bool(forKey: "rememberOriginal"), mode: prefs.integer(forKey: "mode"),
@@ -596,7 +600,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         status = output.message
         menu()
       }
-      if queued == nil && q.profile != .standard && q.layout {
+      if queued == nil && q.layout {
         caretCheck = Task { [editor] in await editor.settleCaret(q) }
       }
       if let next = queued {

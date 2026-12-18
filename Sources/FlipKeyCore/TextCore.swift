@@ -48,9 +48,15 @@ func flip(_ s: String) -> String {
   }
   var text = ""
   text.reserveCapacity(s.utf8.count)
-  for raw in s {
+  for i in s.indices {
+    let raw = s[i]
     let c = smartKeys[raw] ?? raw
     if let target = direction(c) { english = target }
+    // Shift+7 on ABC and Russian PC. Keep literal ampersands outside Latin text.
+    if c == "&", s.index(after: i) == s.endIndex, !english, text.last.flatMap(direction) == true {
+      text.append("?")
+      continue
+    }
     let mapped = english ? (backward[c] ?? forward[c]) : (forward[c] ?? backward[c])
     text.append(mapped ?? c)
   }
