@@ -26,28 +26,22 @@ extension Editor {
     let undo = prior.flatMap { q.remember && $0.matches(value, old) ? $0.original : nil }
     // A repeated correction still targets the whole former selection.
     let repeatSelection = prior.map { $0.boundary == nil && $0.matches(value, old) } ?? false
-    let target: NSRange
-    if old.length > 0 {
-      target = old
-    } else if undo != nil || repeatSelection, let prior {
-      target = NSRange(location: prior.location, length: prior.length)
-    } else {
-      let left = String(value[..<span.lowerBound])
-      guard
-        let r = q.layout
-          ? correctionRange(left, old.location, prior?.boundary)
-          : suffixRange(left, old.location, nil)
-      else { return EditResult("Нет слова") }
-      target = r
-    }
-    guard let part = Range(target, in: value), String.Index(part.lowerBound, within: value) != nil,
+    guard
+      var plan = WordSelection.plan(
+        value, old: old, span: span, layout: q.layout,
+        prior: prior, repeatPrior: undo != nil || repeatSelection,
+        count: {
+          readAX(e, kAXNumberOfCharactersAttribute) as? Int
+        }), let part = Range(plan.document, in: value),
+      String.Index(part.lowerBound, within: value) != nil,
       String.Index(part.upperBound, within: value) != nil
-    else { return cancelled }
-    let s = String(value[part])
+    else { return EditResult("Нет слова") }
+    var target = plan.editor
+    var s = String(value[part])
     if old.length == 0 && q.protect && undo == nil && needsExplicitSelection(s) {
       return EditResult("Выделите фрагмент кода вручную")
     }
-    let result = undo ?? (q.layout ? flip(s) : change(s, q.mode))
+    var result = undo ?? (q.layout ? flip(s) : change(s, q.mode))
     guard result != s else { return EditResult("Нет изменений") }
     let direct = writable(e, kAXSelectedTextAttribute)
     let canWriteValue = direct ? false : writable(e, kAXValueAttribute)
@@ -77,9 +71,8 @@ extension Editor {
       selectRange(e, CFRange(location: r.location, length: r.length))
     }
     guard !Task.isCancelled, same(old, value), !Task.isCancelled else { return cancelled }
-    let expected = value.replacingCharacters(in: part, with: result)
     if old.length == 0 && route != .entireField {
-      let nativeWord = route == .wordInput && WordInput.canSelectWord(value, target: target)
+      let nativeWord = route == .wordInput && WordInput.canSelectWord(value, target: plan.document)
       if nativeWord {
         guard let pair = WordInput.selectWordEvents(), q.pid > 0, sameField(), range(e) == old,
           CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty,
@@ -89,15 +82,10 @@ extension Editor {
       } else {
         guard !Task.isCancelled, select(target) else { return EditResult("Слово не выделено") }
       }
-      let selected = await waitForEditor {
-        guard let current = self.currentText(q.pid), current.utf16.elementsEqual(value.utf16),
-          let field = self.commandField, let pos = self.range(field)
-        else { return .changed }
-        if pos == old || (pos.length == 0 && pos.location == target.location) { return .pending }
-        guard pos == target else { return .changed }
-        return self.selectionMatches(q.pid, target, value, s) ? .ready : .pending
-      }
-      guard selected else {
+      let (selection, reason) = await confirmWord(
+        q, value: value, old: old, plan: plan,
+        original: s, native: nativeWord && undo == nil && !repeatSelection)
+      guard let selection else {
         if generation == q.generation, same(target, value), old.length == 0 { _ = select(old) }
         if generation == q.generation, !Task.isCancelled, let pos = range(e),
           pos != target,
@@ -106,14 +94,26 @@ extension Editor {
         {
           _ = select(old)
         }
-        return EditResult(
-          nativeWord ? "Редактор не подтвердил границы слова" : "Редактор не подтвердил выделение")
+        return EditResult(reason)
+      }
+      target = selection.editor
+      if plan.document != selection.document, let full = Range(selection.document, in: value) {
+        plan = selection
+        s = String(value[full])
+        result = flip(s)
+        guard result != s, WordInput.accepts(result) else {
+          if same(target, value) { _ = select(old) }
+          return EditResult("Нет изменений")
+        }
       }
     }
+    guard let finalSpan = Range(plan.document, in: value) else { return cancelled }
+    let expected = value.replacingCharacters(in: finalSpan, with: result)
     var submitted = false
     var observed: String?
     var outcome = replaceOnce(
-      value: value, target: CFRange(location: target.location, length: target.length), original: s,
+      value: value, target: CFRange(location: plan.document.location, length: plan.document.length),
+      original: s,
       result: result,
       stillSelected: {
         if route != .entireField { return selectionMatches(q.pid, target, value, s) }

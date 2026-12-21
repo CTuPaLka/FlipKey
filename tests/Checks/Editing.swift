@@ -37,6 +37,7 @@ func testReplacement() {
 func checkEditing() async {
   await Editor().checkFocusRecovery()
   testReplacement()
+  checkMultilineOffsets()
   let phrase = "'nj kbim lkz 'njuj ghbkj;tybz&"
   let line = flip(phrase)
   precondition(line == "это лишь для этого приложения?")
@@ -166,4 +167,28 @@ func checkEditing() async {
   precondition(previous.matches("🙂 юю", NSRange(location: 3, length: 2)))
   precondition(!previous.matches("🙂 юя", NSRange(location: 5, length: 0)))
   precondition(!previous.matches("🙂 юю", NSRange(location: 4, length: 0)))
+}
+
+func checkMultilineOffsets() {
+  for (prefix, word, expected, missing) in [
+    ("qweqw\n", "йцу", "qwe", 1),
+    ("qweqw\nйцу\n", "йцуцйу", "qwewqe", 2),
+    ("🙂\r\nйцу\r\n", "йцуцйу", "qwewqe", 2),
+  ] {
+    let value = prefix + word
+    let caret = value.utf16.count - missing
+    let old = NSRange(location: caret, length: 0)
+    let pos = NSRange(location: caret - word.utf16.count, length: word.utf16.count)
+    let plan = WordSelection.plan(
+      value, old: old, span: Range(old, in: value)!, layout: true,
+      prior: nil, repeatPrior: false, count: { caret })!
+    let verified = WordSelection.verifiedTail(value, caret: caret, actual: pos, selected: word)!
+    precondition(verified.editor == pos && verified.document == plan.document)
+    precondition(
+      value.replacingCharacters(in: Range(plan.document, in: value)!, with: flip(word)) == prefix
+        + expected)
+    precondition(
+      WordSelection.verifiedTail(value, caret: caret, actual: pos, selected: "xxx") == nil)
+    precondition(WordSelection.verifiedTail(value, caret: caret, actual: pos, selected: nil) == nil)
+  }
 }
