@@ -33,7 +33,17 @@ struct FocusLookup {
   // Electron exposes its accessibility tree on request. Only ask the
   // foreground process, never change system settings or disable other clients.
   static func exposeTree(_ app: AXUIElement) -> AXError {
-    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    return requestTree { attribute in
+      AXUIElementSetAttributeValue(app, attribute as CFString, kCFBooleanTrue)
+    }
+  }
+
+  // Some Chromium hosts implement only AXEnhancedUserInterface.
+  // Never retry permission errors, timeouts or successful requests.
+  static func requestTree(_ enable: (String) -> AXError) -> AXError {
+    let result = enable("AXManualAccessibility")
+    guard result == .attributeUnsupported, !Task.isCancelled else { return result }
+    return enable("AXEnhancedUserInterface")
   }
 
   func resolve(onMissing: ((AXUIElement) -> Void)? = nil) -> FocusResult {
@@ -109,12 +119,15 @@ extension Editor {
         missing = true
         if activation == nil { activation = expose(app) }
       }
+      if activation == .apiDisabled {
+        return .stop("Проверьте разрешение «Универсальный доступ»")
+      }
       if case .retry = last { continue }
       return last
     }
     if let activation, missing {
       if activation == .success {
-        return .retry("Доступность включена, поле без фокуса · AX -25212")
+        return .retry("Запрос принят, поле не найдено · AX -25212")
       }
       return .retry("Нет фокуса · AX -25212 / запрос \(activation.rawValue)")
     }

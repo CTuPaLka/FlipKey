@@ -56,6 +56,15 @@ extension Editor {
     guard case .retry = blocked else {
       fatalError("Missing AX error")
     }
+    for code in [AXError.success, .apiDisabled, .cannotComplete, .failure] {
+      var attributes = [String]()
+      let result = FocusLookup.requestTree { name in
+        attributes.append(name)
+        return code
+      }
+      precondition(result == code && attributes == ["AXManualAccessibility"])
+    }
+    var requested = [String]()
     var exposed = false
     let hidden = FocusLookup(pid: pid, active: { true }) { _ in
       if exposed { return (.success, own) }
@@ -65,11 +74,16 @@ extension Editor {
       request, probe: hidden,
       expose: { app in
         precondition(CFEqual(own, app) && !exposed)
-        exposed = true
-        return .success
+        return FocusLookup.requestTree { name in
+          requested.append(name)
+          if name == "AXManualAccessibility" { return .attributeUnsupported }
+          exposed = name == "AXEnhancedUserInterface"
+          return exposed ? .success : .failure
+        }
       })
     guard case .found = recovered else { fatalError("Hidden AX tree") }
-    print("AX noValue recovery OK")
+    precondition(requested == ["AXManualAccessibility", "AXEnhancedUserInterface"])
+    print("AX -25212 / -25205 recovery OK")
     print("Focus fallback, retry, timeout and PID checks OK")
   }
 }
