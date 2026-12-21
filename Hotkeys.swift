@@ -72,8 +72,12 @@ extension Controller {
         reset()
         return false
       }
+      // Esc-up can be lost. Only a system repeat belongs to the previous press.
+      if swallowed.contains(code), e.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
+        return true
+      }
+      swallowed.remove(code)
       caretCheck?.cancel()
-      if swallowed.contains(code) { return true }
       if !recording.isEmpty && code == 53 && f.isEmpty {
         cancel()
         swallowed.insert(code)

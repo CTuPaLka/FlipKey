@@ -61,9 +61,12 @@ func checkHotkeys() {
   prefs.setVolatileDomain(
     ["layout": "⌃Esc", "source": "⇧⌘", "case": "⌃⇧Esc"], forName: UserDefaults.argumentDomain)
   control.registerEscape()
-  func key(_ t: CGEventType, _ code: CGKeyCode, _ flags: CGEventFlags) -> Bool {
+  func key(_ t: CGEventType, _ code: CGKeyCode, _ flags: CGEventFlags, repeatKey: Bool = false)
+    -> Bool
+  {
     let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
     e.flags = flags
+    e.setIntegerValueField(.keyboardEventAutorepeat, value: repeatKey ? 1 : 0)
     return control.event(t, e)
   }
   precondition(key(.keyDown, 53, .maskControl) && control.busy)
@@ -85,9 +88,29 @@ func checkHotkeys() {
   precondition(!key(.flagsChanged, 56, [.maskShift, .maskCommand]))
   precondition(!key(.flagsChanged, 56, []) && control.busyAction == "source" && control.busy)
   control.clearKeys()
+  // Lose Esc-up, then release Control and use the modifier-only shortcut.
+  precondition(key(.keyDown, 53, .maskControl))
+  precondition(key(.keyDown, 53, .maskControl, repeatKey: true))
+  precondition(control.received == 5 && control.queued == nil)
+  precondition(!key(.flagsChanged, 59, []))
+  precondition(!key(.flagsChanged, 56, [.maskShift, .maskCommand]))
+  precondition(!key(.flagsChanged, 56, []) && control.busyAction == "source")
+  control.reset()
+  precondition(!key(.flagsChanged, 59, .maskControl))
+  precondition(key(.keyDown, 53, .maskControl))
+  guard control.received == 6 && control.busyAction == "layout" else {
+    print("FAIL: Ctrl+Esc lost after missing keyUp, received", control.received)
+    exit(1)
+  }
+  precondition(key(.keyUp, 53, []))
+  control.clearKeys()
+  precondition(key(.keyDown, 53, .maskControl))
+  precondition(!key(.keyDown, 53, []))
+  precondition(!key(.keyUp, 53, []))
+  control.clearKeys()
   control.paused = true
   precondition(!key(.keyDown, 53, .maskControl) && !control.busy)
-  precondition(control.received == 4)
+  precondition(control.received == 7)
   print("Hotkeys, pause, timeout and queue OK")
   exit(0)
 }
