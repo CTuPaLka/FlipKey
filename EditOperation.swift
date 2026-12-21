@@ -6,7 +6,12 @@ extension Editor {
     guard !Task.isCancelled, q.generation >= generation else { return cancelled }
     if q.generation != generation { forget(q.generation) }
     AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.18)
-    guard let e = focused(q.pid) else { return EditResult("Не найдено активное поле") }
+    let e: AXUIElement
+    switch await initialFocus(q) {
+    case .found(let field): e = field
+    case .retry(let reason), .stop(let reason): return EditResult(reason)
+    }
+    guard !Task.isCancelled, generation == q.generation else { return cancelled }
     guard permitted(e) else { return EditResult("Поле защищено или имеет неподдерживаемую роль") }
     guard let old = range(e) else { return EditResult("Редактор не показывает позицию курсора") }
     if repeatCommand {

@@ -35,6 +35,7 @@ func testReplacement() {
 
 @MainActor
 func checkEditing() async {
+  await Editor().checkFocusRecovery()
   testReplacement()
   let phrase = "'nj kbim lkz 'njuj ghbkj;tybz&"
   let line = flip(phrase)

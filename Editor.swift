@@ -38,16 +38,6 @@ actor Editor {
       await self?.expire(token)
     }
   }
-  func focused(_ pid: pid_t) -> AXUIElement? {
-    let system = AXUIElementCreateSystemWide()
-    guard let obj = readAX(system, kAXFocusedUIElementAttribute),
-      CFGetTypeID(obj) == AXUIElementGetTypeID()
-    else { return nil }
-    let e = obj as! AXUIElement
-    var actual: pid_t = 0
-    guard AXUIElementGetPid(e, &actual) == .success, actual == pid else { return nil }
-    return e
-  }
   func permitted(_ e: AXUIElement) -> Bool {
     guard let role = readAX(e, kAXRoleAttribute) as? String,
       ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role)

@@ -1,0 +1,50 @@
+import Cocoa
+
+extension Editor {
+  func checkFocusRecovery() async {
+    let pid = getpid()
+    let own = AXUIElementCreateApplication(pid)
+    let other = AXUIElementCreateApplication(1)
+    let request = EditRequest(
+      pid: pid, layout: true, word: true, protect: false,
+      remember: false, mode: 0, generation: generation)
+    var calls = 0
+    let fallback = FocusLookup(pid: pid, active: { true }) { owner in
+      calls += 1
+      if CFEqual(owner, own) { return (.success, own) }
+      return (.cannotComplete, nil)
+    }
+    guard case .found = fallback.resolve() else { fatalError("Missing per-app fallback") }
+    precondition(calls == 2)
+    calls = 0
+    let delay = FocusLookup(pid: pid, active: { true }) { _ in
+      calls += 1
+      if calls < 3 { return (.noValue, nil) }
+      return (.success, own)
+    }
+    guard case .found = await initialFocus(request, probe: delay) else { fatalError("No retry") }
+    precondition(calls == 3)
+    calls = 0
+    let mismatch = FocusLookup(pid: pid, active: { true }) { _ in
+      calls += 1
+      return (.success, other)
+    }
+    guard case .stop = await initialFocus(request, probe: mismatch) else {
+      fatalError("Foreign PID")
+    }
+    precondition(calls == 1)
+    let disabled = FocusLookup(pid: pid, active: { true }) { _ in (.apiDisabled, nil) }
+    guard case .stop = disabled.resolve() else { fatalError("Access denied") }
+    var active = true
+    let moved = FocusLookup(pid: pid, active: { active }) { _ in
+      active = false
+      return (.cannotComplete, nil)
+    }
+    guard case .stop = moved.resolve() else { fatalError("Focus moved") }
+    let missing = FocusLookup(pid: pid, active: { true }) { _ in (.noValue, nil) }
+    guard case .retry = await initialFocus(request, probe: missing) else {
+      fatalError("Missing AX error")
+    }
+    print("Focus fallback, retry, timeout and PID checks OK")
+  }
+}
