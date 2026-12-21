@@ -37,6 +37,7 @@ func testReplacement() {
 func checkEditing() async {
   await Editor().checkFocusRecovery()
   testReplacement()
+  checkManualSelection()
   checkMultilineOffsets()
   let phrase = "'nj kbim lkz 'njuj ghbkj;tybz&"
   let line = flip(phrase)

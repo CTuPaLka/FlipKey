@@ -108,8 +108,9 @@ struct LastEdit {
   let document: Int
   let original: String?
   let boundary: Boundary?
+  var documentOffset: Int? = nil
   func matches(_ value: String, _ selection: NSRange) -> Bool {
-    guard value.utf16.count >= location + length, value.hashValue == document else { return false }
+    guard value.utf16.count >= (documentOffset ?? location) + length, value.hashValue == document else { return false }
     return selection == NSRange(location: location, length: length)
       || (selection.length == 0 && selection.location == location + length)
   }

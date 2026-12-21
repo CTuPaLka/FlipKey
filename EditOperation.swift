@@ -19,23 +19,22 @@ extension Editor {
     }
     commandField = e
     if old.length == 0 && (!q.word || old.location == 0) { return EditResult("Нет выделения") }
-    guard let value = fieldText(e), old.upperBound <= value.utf16.count,
-      let span = Range(old, in: value)
+    guard let value = fieldText(e)
     else { return EditResult("Нельзя проверить текст поля") }
     let prior = previous.flatMap { CFEqual(e, $0.0) && q.layout ? $0.1 : nil }
     let undo = prior.flatMap { q.remember && $0.matches(value, old) ? $0.original : nil }
     // A repeated correction still targets the whole former selection.
     let repeatSelection = prior.map { $0.boundary == nil && $0.matches(value, old) } ?? false
     guard
-      var plan = WordSelection.plan(
-        value, old: old, span: span, layout: q.layout,
-        prior: prior, repeatPrior: undo != nil || repeatSelection,
-        count: {
-          readAX(e, kAXNumberOfCharactersAttribute) as? Int
-        }), let part = Range(plan.document, in: value),
+      var plan = selectionPlan(
+        e, value: value, old: old, layout: q.layout,
+        prior: prior, repeatPrior: undo != nil || repeatSelection),
+      let part = Range(plan.document, in: value),
       String.Index(part.lowerBound, within: value) != nil,
       String.Index(part.upperBound, within: value) != nil
-    else { return EditResult("Нет слова") }
+    else {
+      return EditResult(old.length > 0 ? "Не удалось сверить выделение с текстом" : "Нет слова")
+    }
     var target = plan.editor
     var s = String(value[part])
     if old.length == 0 && q.protect && undo == nil && needsExplicitSelection(s) {
@@ -142,7 +141,7 @@ extension Editor {
       if generation == q.generation, route != .entireField, old.length == 0, same(target, value) {
         _ = select(old)
       }
-      if outcome == .cancelled { return cancelled }
+      if outcome == .cancelled { return EditResult("Перед заменой изменились поле или выделение") }
       if !submitted { return EditResult("Редактор отклонил запись") }
       if observed?.utf16.elementsEqual(value.utf16) == true {
         return EditResult(
@@ -170,7 +169,8 @@ extension Editor {
         e,
         LastEdit(
           location: target.location, length: changed.length, document: expected.hashValue,
-          original: q.remember && target.length <= 4096 ? s : nil, boundary: marker))
+          original: q.remember && target.length <= 4096 ? s : nil, boundary: marker,
+          documentOffset: plan.document.location))
     }
     if position != desired {
       guard same(position, expected), !Task.isCancelled, select(desired) else {

@@ -86,15 +86,18 @@ actor Editor {
     return fieldText(field)
   }
 
+  func selectedText(_ field: AXUIElement, _ target: NSRange) -> String? {
+    if let text = readAX(field, kAXSelectedTextAttribute) as? String, !text.isEmpty { return text }
+    return string(field, range: target)
+  }
+
   func selectionMatches(
     _ pid: pid_t, _ target: NSRange, _ value: String, _ original: String
   ) -> Bool {
     guard !Task.isCancelled, let field = commandField, let text = currentText(pid),
       text.utf16.elementsEqual(value.utf16)
     else { return false }
-    var selected = readAX(field, kAXSelectedTextAttribute) as? String
-    if selected == nil { selected = string(field, range: target) }
-    guard let selected, selected.utf16.elementsEqual(original.utf16),
+    guard let selected = selectedText(field, target), selected.utf16.elementsEqual(original.utf16),
       range(field) == target, let current = focused(pid), CFEqual(field, current)
     else { return false }
     return !Task.isCancelled

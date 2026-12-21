@@ -10,7 +10,7 @@ struct WordSelection {
     _ value: String, old: NSRange, span: Range<String.Index>, layout: Bool,
     prior: LastEdit?, repeatPrior: Bool, count: () -> Int?
   ) -> Self? {
-    if old.length > 0 { return Self(document: old, editor: old) }
+    guard old.length == 0 else { return nil }
     if layout, old.location != value.utf16.count,
       let tail = trailing(value, caret: old.location),
       count() == old.location, !repeatPrior || prior?.length == tail.editor.length

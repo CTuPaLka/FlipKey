@@ -47,6 +47,7 @@ test("🙂 Ghbdtn!", "Ghbdtn", "Привет", "🙂 Привет!")
 test("a Ghbdtn\nvbh b", "Ghbdtn\nvbh", "Привет\nмир", "a Привет\nмир b")
 test("abc ghbdtn  ", "ghbdtn  ", "привет  ", "abc привет  ")
 test("aßb", "ß", "SS", "aSSb")
+test("qweqw\nйцуцйу\nwqewq", "ewq", "уцй", "qweqw\nйцуцйу\nwqуцй")
 // Exercise word selection at nonzero offsets and continue typing in the same editor.
 for separator in [" ", "  ", "\u{00a0}", "\n", "\n\n"] {
     let input = Editor(frame: NSRect(x: 0, y: 0, width: 500, height: 150))
