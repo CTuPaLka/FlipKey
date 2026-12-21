@@ -30,7 +30,13 @@ struct FocusLookup {
     return (.success, (object as! AXUIElement))
   }
 
-  func resolve() -> FocusResult {
+  // Electron exposes its accessibility tree on request. Only ask the
+  // foreground process, never change system settings or disable other clients.
+  static func exposeTree(_ app: AXUIElement) -> AXError {
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+  }
+
+  func resolve(onMissing: ((AXUIElement) -> Void)? = nil) -> FocusResult {
     let moved = FocusResult.stop("Изменилось активное приложение")
     guard pid > 0, active() else { return moved }
     let system = AXUIElementCreateSystemWide()
@@ -44,6 +50,11 @@ struct FocusLookup {
     if appError == .apiDisabled { return .stop("Проверьте разрешение «Универсальный доступ»") }
     if let local { return validate(local) }
     guard active() else { return moved }
+    if error == .noValue, appError == .noValue {
+      guard !Task.isCancelled else { return .stop("Операция отменена") }
+      onMissing?(app)
+      return .retry("Редактор не сообщил активное поле")
+    }
     return .retry("Поле недоступно · AX \(error.rawValue) / \(appError.rawValue)")
   }
 
@@ -59,26 +70,31 @@ struct FocusLookup {
 }
 
 extension Editor {
-  private func lookup(_ pid: pid_t) -> FocusResult {
-    guard !Task.isCancelled else { return .stop("Операция отменена") }
+  private func lookup(_ pid: pid_t) -> FocusLookup {
     return FocusLookup(
       pid: pid,
       active: {
         NSRunningApplication(processIdentifier: pid)?.isActive == true
       }
-    ).resolve()
+    )
   }
 
   func focused(_ pid: pid_t) -> AXUIElement? {
-    guard case .found(let field) = lookup(pid) else { return nil }
+    guard !Task.isCancelled, case .found(let field) = lookup(pid).resolve() else { return nil }
     return field
   }
 
   // Retry only before taking a text snapshot. No selection, typing or write is replayed.
-  func initialFocus(_ request: EditRequest, probe: FocusLookup? = nil) async -> FocusResult {
-    let deadline = ContinuousClock.now + .milliseconds(400)
+  func initialFocus(
+    _ request: EditRequest, probe: FocusLookup? = nil,
+    expose: @escaping (AXUIElement) -> AXError = FocusLookup.exposeTree
+  ) async -> FocusResult {
+    let deadline = ContinuousClock.now + .milliseconds(800)
     var last = FocusResult.stop("Операция отменена")
-    for delay in [0, 40, 100] {
+    let source = probe ?? lookup(request.pid)
+    var activation: AXError?
+    var missing = false
+    for delay in [0, 50, 120, 220] {
       if delay > 0 {
         do { try await Task.sleep(for: .milliseconds(delay)) } catch {
           return .stop("Операция отменена")
@@ -88,9 +104,19 @@ extension Editor {
         return .stop("Операция отменена")
       }
       if ContinuousClock.now >= deadline { break }
-      if let probe { last = probe.resolve() } else { last = lookup(request.pid) }
+      missing = false
+      last = source.resolve { app in
+        missing = true
+        if activation == nil { activation = expose(app) }
+      }
       if case .retry = last { continue }
       return last
+    }
+    if let activation, missing {
+      if activation == .success {
+        return .retry("Доступность включена, поле без фокуса · AX -25212")
+      }
+      return .retry("Нет фокуса · AX -25212 / запрос \(activation.rawValue)")
     }
     return last
   }

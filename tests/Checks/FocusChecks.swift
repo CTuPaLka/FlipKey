@@ -22,7 +22,10 @@ extension Editor {
       if calls < 3 { return (.noValue, nil) }
       return (.success, own)
     }
-    guard case .found = await initialFocus(request, probe: delay) else { fatalError("No retry") }
+    guard
+      case .found = await initialFocus(
+        request, probe: delay, expose: { _ in .attributeUnsupported })
+    else { fatalError("No retry") }
     precondition(calls == 3)
     calls = 0
     let mismatch = FocusLookup(pid: pid, active: { true }) { _ in
@@ -42,9 +45,31 @@ extension Editor {
     }
     guard case .stop = moved.resolve() else { fatalError("Focus moved") }
     let missing = FocusLookup(pid: pid, active: { true }) { _ in (.noValue, nil) }
-    guard case .retry = await initialFocus(request, probe: missing) else {
+    var attempts = 0
+    let blocked = await initialFocus(
+      request, probe: missing,
+      expose: { _ in
+        attempts += 1
+        return .attributeUnsupported
+      })
+    precondition(attempts == 1)
+    guard case .retry = blocked else {
       fatalError("Missing AX error")
     }
+    var exposed = false
+    let hidden = FocusLookup(pid: pid, active: { true }) { _ in
+      if exposed { return (.success, own) }
+      return (.noValue, nil)
+    }
+    let recovered = await initialFocus(
+      request, probe: hidden,
+      expose: { app in
+        precondition(CFEqual(own, app) && !exposed)
+        exposed = true
+        return .success
+      })
+    guard case .found = recovered else { fatalError("Hidden AX tree") }
+    print("AX noValue recovery OK")
     print("Focus fallback, retry, timeout and PID checks OK")
   }
 }
