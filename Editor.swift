@@ -40,7 +40,7 @@ actor Editor {
   }
   func permitted(_ e: AXUIElement) -> Bool {
     guard let role = readAX(e, kAXRoleAttribute) as? String,
-      ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role)
+      WindowFocus.roles.contains(role)
     else { return false }
     var sub: CFTypeRef?
     let error = AXUIElementCopyAttributeValue(e, kAXSubroleAttribute as CFString, &sub)

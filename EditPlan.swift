@@ -13,12 +13,13 @@ enum WordInput {
   }
   // For a whole word after whitespace, let the editor resolve its own offset.
   // The expected AX range and original text still have to match before writing.
-  static func followsSpace(_ value: String, target: NSRange) -> Bool {
-    guard let span = Range(target, in: value), span.lowerBound > value.startIndex,
+  static func canSelectWord(_ value: String, target: NSRange) -> Bool {
+    guard let span = Range(target, in: value),
       !span.isEmpty, value[span].allSatisfy({ $0.isLetter || $0.isNumber })
     else { return false }
+    if span.lowerBound == value.startIndex { return true }
     let separator = value[value.index(before: span.lowerBound)]
-    return separator == " " || separator == "\u{00a0}"
+    return separator.isWhitespace
   }
   static func selectWordEvents() -> (CGEvent, CGEvent)? {
     guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 123, keyDown: true),

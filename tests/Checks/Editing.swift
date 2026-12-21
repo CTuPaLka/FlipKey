@@ -64,7 +64,7 @@ func checkEditing() async {
     let left = (sample as NSString).substring(to: offset + size)
     let target = correctionRange(left, offset + size, Boundary("qwewqe", 6))!
     precondition(target == NSRange(location: offset, length: size))
-    precondition(WordInput.followsSpace(sample, target: target))
+    precondition(WordInput.canSelectWord(sample, target: target))
     for direct in [false, true] {
       precondition(
         WriteRoute.route(
@@ -77,8 +77,14 @@ func checkEditing() async {
         valueWritable: true) == nil)
     precondition(flip((sample as NSString).substring(with: target)) == converted)
   }
-  precondition(!WordInput.followsSpace(sample, target: NSRange(location: 0, length: 6)))
-  precondition(!WordInput.followsSpace(sample, target: NSRange(location: 8, length: 2)))
+  precondition(WordInput.canSelectWord(sample, target: NSRange(location: 0, length: 6)))
+  precondition(!WordInput.canSelectWord(sample, target: NSRange(location: 8, length: 2)))
+  for prefix in ["", "wqewq\n", "wqewq\nqwe\n", "🙂\r\nqwe\r\n"] {
+    let line = prefix + "wqewqrweq"
+    let span = correctionRange(line, line.utf16.count, nil)!
+    precondition(span == NSRange(location: prefix.utf16.count, length: 9))
+    precondition(WordInput.canSelectWord(line, target: span))
+  }
   let arrows = WordInput.selectWordEvents()!
   for event in [arrows.0, arrows.1] {
     precondition(

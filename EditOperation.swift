@@ -79,7 +79,7 @@ extension Editor {
     guard !Task.isCancelled, same(old, value), !Task.isCancelled else { return cancelled }
     let expected = value.replacingCharacters(in: part, with: result)
     if old.length == 0 && route != .entireField {
-      let nativeWord = route == .wordInput && WordInput.followsSpace(value, target: target)
+      let nativeWord = route == .wordInput && WordInput.canSelectWord(value, target: target)
       if nativeWord {
         guard let pair = WordInput.selectWordEvents(), q.pid > 0, sameField(), range(e) == old,
           CGEventSource.flagsState(.combinedSessionState).intersection(mask).isEmpty,
@@ -99,9 +99,10 @@ extension Editor {
       }
       guard selected else {
         if generation == q.generation, same(target, value), old.length == 0 { _ = select(old) }
-        if nativeWord, generation == q.generation, !Task.isCancelled, let pos = range(e),
+        if generation == q.generation, !Task.isCancelled, let pos = range(e),
           pos != target,
-          pos.length > 0, pos.upperBound == old.location, same(pos, value)
+          pos.length > 0, pos.upperBound == old.location,
+          nativeWord || pos.location > target.location, same(pos, value)
         {
           _ = select(old)
         }

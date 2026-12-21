@@ -10,6 +10,7 @@ enum FocusResult {
 struct FocusLookup {
   let pid: pid_t
   let active: () -> Bool
+  var windowField: ((AXUIElement) -> AXUIElement?)?
   let read: (AXUIElement) -> (AXError, AXUIElement?)
 
   init(
@@ -53,7 +54,7 @@ struct FocusLookup {
     let (error, field) = read(system)
     if error == .apiDisabled { return .stop("Проверьте разрешение «Универсальный доступ»") }
     if let field { return validate(field) }
-    // Ask only the original foreground application. Never search windows or editable children.
+    // Only the foreground process may supply the field.
     guard active(), !Task.isCancelled else { return moved }
     let app = AXUIElementCreateApplication(pid)
     let (appError, local) = read(app)
@@ -62,6 +63,8 @@ struct FocusLookup {
     guard active() else { return moved }
     if error == .noValue, appError == .noValue {
       guard !Task.isCancelled else { return .stop("Операция отменена") }
+      if let candidate = windowField?(app) { return validate(candidate) }
+      guard active(), !Task.isCancelled else { return moved }
       onMissing?(app)
       return .retry("Редактор не сообщил активное поле")
     }
@@ -80,17 +83,21 @@ struct FocusLookup {
 }
 
 extension Editor {
-  private func lookup(_ pid: pid_t) -> FocusLookup {
-    return FocusLookup(
+  private func lookup(_ pid: pid_t, known: AXUIElement? = nil) -> FocusLookup {
+    var result = FocusLookup(
       pid: pid,
       active: {
         NSRunningApplication(processIdentifier: pid)?.isActive == true
       }
     )
+    result.windowField = { WindowFocus.find($0, known: known) }
+    return result
   }
 
   func focused(_ pid: pid_t) -> AXUIElement? {
-    guard !Task.isCancelled, case .found(let field) = lookup(pid).resolve() else { return nil }
+    guard !Task.isCancelled, let known = commandField,
+      case .found(let field) = lookup(pid, known: known).resolve()
+    else { return nil }
     return field
   }
 
@@ -128,6 +135,9 @@ extension Editor {
     if let activation, missing {
       if activation == .success {
         return .retry("Запрос принят, поле не найдено · AX -25212")
+      }
+      if activation == .notImplemented || activation == .attributeUnsupported {
+        return .retry("Редактор не показывает фокус · AX -25212 / \(activation.rawValue)")
       }
       return .retry("Нет фокуса · AX -25212 / запрос \(activation.rawValue)")
     }

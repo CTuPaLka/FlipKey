@@ -45,6 +45,18 @@ extension Editor {
     }
     guard case .stop = moved.resolve() else { fatalError("Focus moved") }
     let missing = FocusLookup(pid: pid, active: { true }) { _ in (.noValue, nil) }
+    var window = missing
+    window.windowField = { _ in own }
+    guard case .found = window.resolve() else { fatalError("Window focus") }
+    window.windowField = { _ in other }
+    guard case .stop = window.resolve() else { fatalError("Foreign window") }
+    func find(_ matches: Set<Int>, valid: Bool = true) -> Int? {
+      WindowFocus.search(
+        root: 0, valid: { valid }, focused: matches.contains,
+        children: { $0 == 0 ? [1, 2] : [] })
+    }
+    precondition(find([2]) == 2 && find([1, 2]) == nil)
+    precondition(find([]) == nil && find([2], valid: false) == nil)
     var attempts = 0
     let blocked = await initialFocus(
       request, probe: missing,
