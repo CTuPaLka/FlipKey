@@ -18,13 +18,13 @@
 
 ## Установка из исходников
 
-Целевая ОС — macOS 13+. Для сборки нужен компилятор Swift 6 и macOS SDK. Установите Xcode или актуальные Command Line Tools через `xcode-select --install`. Сторонних зависимостей нет. Релиз 1.0.10 распространяется в исходниках. Готового нотарифицированного пакета нет.
+Целевая ОС — macOS 13+. Для сборки нужен компилятор Swift 6 и macOS SDK. Установите Xcode или актуальные Command Line Tools через `xcode-select --install`. Сторонних зависимостей нет. Релиз 1.0.11 распространяется в исходниках. Готового нотарифицированного пакета нет.
 
 1. Добавьте «ABC» и «Русская — ПК» в настройках клавиатуры macOS.
 2. Скачайте исходники релиза и соберите приложение под архитектуру своего Mac.
 
 ```bash
-git clone --branch v1.0.10 https://github.com/CTuPaLka/FlipKey.git
+git clone --branch v1.0.11 https://github.com/CTuPaLka/FlipKey.git
 cd FlipKey
 ./build.sh
 open ./FlipKey.app
